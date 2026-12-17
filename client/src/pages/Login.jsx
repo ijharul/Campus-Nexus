@@ -61,48 +61,48 @@ const Login = () => {
   };
 
   return (
-    <div className="relative min-h-screen flex flex-col overflow-x-hidden">
-      {/* Full-Bleed Golden Hour Campus Photograph Background */}
+    <div className="relative min-h-screen flex flex-col justify-between overflow-x-hidden">
+      {/* Subtle Full-Bleed Campus Backdrop (Toned Down & Softly Blurred) */}
       <div className="fixed inset-0 -z-10 bg-[#141311]">
         <img
           src="/assets/campus-hero-bg.jpg"
           alt=""
           aria-hidden="true"
-          className="w-full h-full object-cover object-center select-none"
+          className="w-full h-full object-cover object-center scale-105 blur-[2px] opacity-45 dark:opacity-30 select-none transition-opacity duration-300"
           loading="eager"
         />
         <div
-          className="absolute inset-0 bg-gradient-to-br from-[#141311]/70 via-[#141311]/45 to-[#141311]/70 dark:from-[#141311]/82 dark:via-[#141311]/68 dark:to-[#141311]/86 transition-colors duration-300"
+          className="absolute inset-0 bg-gradient-to-br from-[#141311]/75 via-[#141311]/55 to-[#141311]/75 dark:from-[#141311]/85 dark:via-[#141311]/75 dark:to-[#141311]/88"
           aria-hidden="true"
         />
       </div>
 
-      {/* Floating Header */}
-      <header className="relative z-10 w-full max-w-6xl mx-auto flex items-center justify-between px-5 sm:px-8 py-5">
+      {/* Compact Top Bar */}
+      <header className="relative z-10 w-full max-w-5xl mx-auto flex items-center justify-between px-5 sm:px-6 py-3.5">
         <Link
           to="/login"
-          className="inline-flex items-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF8F5]/70 rounded-xl"
+          className="inline-flex items-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF8F5]/70 rounded-xl"
         >
-          <div className="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center shadow-md ring-1 ring-[#FAF8F5]/20">
-            <GraduationCap className="w-5 h-5 text-[#FAF8F5]" aria-hidden="true" />
+          <div className="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center shadow-sm ring-1 ring-[#FAF8F5]/20">
+            <GraduationCap className="w-4.5 h-4.5 text-[#FAF8F5]" aria-hidden="true" />
           </div>
           <div className="leading-tight">
-            <span className="block text-[15px] font-semibold tracking-tight text-[#FAF8F5] drop-shadow-sm">
+            <span className="block text-sm font-semibold tracking-tight text-[#FAF8F5]">
               Campus Nexus
             </span>
-            <span className="block text-[11px] font-medium tracking-wide text-[#FAF8F5]/80">
+            <span className="block text-[11px] font-medium text-[#FAF8F5]/75">
               Institutional Network
             </span>
           </div>
         </Link>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={toggleTheme}
             aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
             title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="p-2.5 rounded-xl bg-[#141311]/45 hover:bg-[#141311]/65 text-[#FAF8F5] border border-[#FAF8F5]/20 backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF8F5]/70"
+            className="p-2 rounded-lg bg-[#141311]/50 hover:bg-[#141311]/70 text-[#FAF8F5] border border-[#FAF8F5]/15 backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF8F5]/70"
           >
             {isDark ? (
               <Sun className="w-4 h-4" aria-hidden="true" />
@@ -113,38 +113,38 @@ const Login = () => {
 
           <Link
             to="/signup"
-            className="px-4 py-2 rounded-xl text-sm font-medium text-[#FAF8F5] bg-[#141311]/45 hover:bg-[#141311]/65 border border-[#FAF8F5]/20 backdrop-blur-md transition-colors"
+            className="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-[#FAF8F5] bg-[#141311]/50 hover:bg-[#141311]/70 border border-[#FAF8F5]/15 backdrop-blur-md transition-colors"
           >
             Create account
           </Link>
         </div>
       </header>
 
-      {/* Main Hero & Floating Sign-In Card */}
-      <main className="relative z-10 flex-1 flex items-center justify-center px-5 sm:px-8 py-6 sm:py-10">
-        <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-          {/* Left Floating Editorial Copy Over Full-Bleed Campus */}
-          <div className="hidden lg:block lg:col-span-6 space-y-5 text-[#FAF8F5]">
-            <div className="inline-flex items-center gap-2.5 px-3 py-1 rounded-full bg-[#141311]/45 border border-[#FAF8F5]/20 backdrop-blur-md">
-              <span className="w-2 h-2 rounded-full bg-indigo-500" aria-hidden="true" />
-              <span className="text-xs font-medium tracking-wide text-[#FAF8F5]/95">
-                Official Alumni &amp; Student Community
+      {/* Main Tightly Fitted Content */}
+      <main className="relative z-10 flex-1 flex items-center justify-center px-5 sm:px-6 py-3">
+        <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+          {/* Left Floating Editorial Copy */}
+          <div className="hidden lg:block lg:col-span-6 space-y-4 text-[#FAF8F5]">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#141311]/55 border border-[#FAF8F5]/15 backdrop-blur-md">
+              <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" aria-hidden="true" />
+              <span className="text-xs font-medium tracking-wide text-[#FAF8F5]/90">
+                Alumni &amp; Student Community
               </span>
             </div>
 
-            <h1 className="font-editorial text-4xl xl:text-[46px] font-medium leading-[1.12] tracking-[-0.02em] text-[#FAF8F5] drop-shadow-sm">
+            <h1 className="font-editorial text-4xl xl:text-[42px] font-medium leading-[1.14] tracking-[-0.02em] text-[#FAF8F5]">
               Where graduates guide the next generation.
             </h1>
 
-            <p className="text-[15px] leading-relaxed text-[#FAF8F5]/85 max-w-md drop-shadow-sm">
-              Connect with verified alumni mentors, apply to campus placement drives, and grow together across every stage of your career.
+            <p className="text-sm leading-relaxed text-[#FAF8F5]/80 max-w-md">
+              Connect with verified alumni mentors, apply to campus placement drives, and grow across every stage of your career.
             </p>
 
-            <div className="pt-2 flex flex-wrap items-center gap-2.5">
+            <div className="pt-1 flex flex-wrap items-center gap-2">
               {['Verified Mentors', 'Campus Placements', 'Alumni Referrals'].map((tag) => (
                 <span
                   key={tag}
-                  className="px-3.5 py-1.5 rounded-full text-xs font-medium text-[#FAF8F5]/90 bg-[#141311]/40 border border-[#FAF8F5]/15 backdrop-blur-sm"
+                  className="px-3 py-1 rounded-full text-xs font-medium text-[#FAF8F5]/85 bg-[#141311]/45 border border-[#FAF8F5]/15"
                 >
                   {tag}
                 </span>
@@ -152,23 +152,23 @@ const Login = () => {
             </div>
           </div>
 
-          {/* Right Floating Sign-In Card */}
-          <div className="lg:col-span-6 w-full max-w-[440px] mx-auto lg:ml-auto lg:mr-0">
-            <div className="rounded-2xl bg-[#FAF8F5]/[0.96] dark:bg-[#1A1815]/[0.94] backdrop-blur-md border border-white/70 dark:border-slate-700/80 shadow-[0_24px_60px_-15px_rgba(20,19,17,0.5)] p-7 sm:p-9">
-              <div className="space-y-1.5 mb-6">
-                <h2 className="font-editorial text-3xl font-medium tracking-[-0.02em] text-slate-900 dark:text-slate-50">
+          {/* Right Compact Floating Card */}
+          <div className="lg:col-span-6 w-full max-w-[410px] mx-auto lg:ml-auto lg:mr-0">
+            <div className="rounded-2xl bg-[#FAF8F5]/[0.97] dark:bg-[#1C1A17]/[0.96] backdrop-blur-md border border-white/75 dark:border-slate-800 shadow-[0_20px_50px_-15px_rgba(20,19,17,0.55)] p-6 sm:p-7">
+              <div className="space-y-1 mb-5">
+                <h2 className="font-editorial text-[26px] leading-tight font-medium tracking-[-0.02em] text-slate-900 dark:text-slate-50">
                   Welcome back
                 </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-400">
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                   Sign in with your institutional or registered email.
                 </p>
               </div>
 
-              <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+              <form onSubmit={handleSubmit} className="space-y-4" noValidate>
                 {error && (
                   <div
                     role="alert"
-                    className={`flex items-start gap-2.5 p-3.5 rounded-xl border text-sm ${
+                    className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs sm:text-sm ${
                       isLocked
                         ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-200'
                         : 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300'
@@ -182,7 +182,7 @@ const Login = () => {
                     ) : (
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                     )}
-                    <div className="space-y-1 min-w-0">
+                    <div className="space-y-0.5 min-w-0">
                       {isLocked && (
                         <p className="font-semibold text-amber-900 dark:text-amber-100">
                           Account temporarily locked
@@ -192,7 +192,7 @@ const Login = () => {
                       {isLocked && (
                         <Link
                           to="/forgot-password"
-                          className="inline-block pt-0.5 text-xs font-semibold text-amber-800 dark:text-amber-300 underline underline-offset-2 hover:text-amber-950 dark:hover:text-amber-100 transition-colors"
+                          className="inline-block pt-0.5 text-xs font-semibold text-amber-800 dark:text-amber-300 underline underline-offset-2"
                         >
                           Reset your password instead
                         </Link>
@@ -249,7 +249,7 @@ const Login = () => {
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Enter your password"
-                      className="block w-full rounded-lg border border-slate-300 dark:border-slate-700 py-2.5 pl-10 pr-3.5 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:border-indigo-500 dark:focus:border-indigo-400 focus:ring-indigo-500/25 dark:focus:ring-indigo-400/25 transition-colors duration-150"
+                      className="block w-full rounded-lg border border-slate-300 dark:border-slate-700 py-2 pl-10 pr-3.5 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:border-indigo-500 dark:focus:border-indigo-400 focus:ring-indigo-500/25 dark:focus:ring-indigo-400/25 transition-colors duration-150"
                     />
                   </div>
                 </div>
@@ -257,16 +257,16 @@ const Login = () => {
                 <Button
                   type="submit"
                   variant="primary"
-                  size="lg"
+                  size="md"
                   loading={isSubmitting}
-                  className="w-full"
+                  className="w-full py-2.5"
                 >
                   {isSubmitting ? 'Signing in...' : 'Sign in'}
                   {!isSubmitting && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
                 </Button>
               </form>
 
-              <p className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800 text-center text-sm text-slate-600 dark:text-slate-400">
+              <p className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 text-center text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                 New to Campus Nexus?{' '}
                 <Link
                   to="/signup"
@@ -280,9 +280,9 @@ const Login = () => {
         </div>
       </main>
 
-      {/* Subtle Footer */}
-      <footer className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 py-4 text-center lg:text-left">
-        <p className="text-xs text-[#FAF8F5]/70">
+      {/* Compact Footer */}
+      <footer className="relative z-10 w-full max-w-5xl mx-auto px-5 sm:px-6 py-2.5 text-center lg:text-left">
+        <p className="text-[11px] text-[#FAF8F5]/60">
           Campus Nexus &middot; Institutional Student &amp; Alumni Network
         </p>
       </footer>

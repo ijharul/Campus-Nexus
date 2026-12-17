@@ -207,48 +207,48 @@ const Signup = () => {
   };
 
   return (
-    <div className="relative min-h-screen flex flex-col overflow-x-hidden">
-      {/* Full-Bleed Golden Hour Campus Photograph Background */}
+    <div className="relative min-h-screen flex flex-col justify-between overflow-x-hidden">
+      {/* Subtle Full-Bleed Campus Backdrop (Toned Down & Softly Blurred) */}
       <div className="fixed inset-0 -z-10 bg-[#141311]">
         <img
           src="/assets/campus-hero-bg.jpg"
           alt=""
           aria-hidden="true"
-          className="w-full h-full object-cover object-center select-none"
+          className="w-full h-full object-cover object-center scale-105 blur-[2px] opacity-45 dark:opacity-30 select-none transition-opacity duration-300"
           loading="eager"
         />
         <div
-          className="absolute inset-0 bg-gradient-to-br from-[#141311]/72 via-[#141311]/48 to-[#141311]/74 dark:from-[#141311]/84 dark:via-[#141311]/70 dark:to-[#141311]/88 transition-colors duration-300"
+          className="absolute inset-0 bg-gradient-to-br from-[#141311]/75 via-[#141311]/55 to-[#141311]/75 dark:from-[#141311]/85 dark:via-[#141311]/75 dark:to-[#141311]/88"
           aria-hidden="true"
         />
       </div>
 
-      {/* Floating Header */}
-      <header className="relative z-10 w-full max-w-6xl mx-auto flex items-center justify-between px-5 sm:px-8 py-5">
+      {/* Compact Top Bar */}
+      <header className="relative z-10 w-full max-w-5xl mx-auto flex items-center justify-between px-5 sm:px-6 py-3.5">
         <Link
           to="/login"
-          className="inline-flex items-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF8F5]/70 rounded-xl"
+          className="inline-flex items-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF8F5]/70 rounded-xl"
         >
-          <div className="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center shadow-md ring-1 ring-[#FAF8F5]/20">
-            <GraduationCap className="w-5 h-5 text-[#FAF8F5]" aria-hidden="true" />
+          <div className="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center shadow-sm ring-1 ring-[#FAF8F5]/20">
+            <GraduationCap className="w-4.5 h-4.5 text-[#FAF8F5]" aria-hidden="true" />
           </div>
           <div className="leading-tight">
-            <span className="block text-[15px] font-semibold tracking-tight text-[#FAF8F5] drop-shadow-sm">
+            <span className="block text-sm font-semibold tracking-tight text-[#FAF8F5]">
               Campus Nexus
             </span>
-            <span className="block text-[11px] font-medium tracking-wide text-[#FAF8F5]/80">
+            <span className="block text-[11px] font-medium text-[#FAF8F5]/75">
               Institutional Network
             </span>
           </div>
         </Link>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={toggleTheme}
             aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
             title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="p-2.5 rounded-xl bg-[#141311]/45 hover:bg-[#141311]/65 text-[#FAF8F5] border border-[#FAF8F5]/20 backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF8F5]/70"
+            className="p-2 rounded-lg bg-[#141311]/50 hover:bg-[#141311]/70 text-[#FAF8F5] border border-[#FAF8F5]/15 backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF8F5]/70"
           >
             {isDark ? (
               <Sun className="w-4 h-4" aria-hidden="true" />
@@ -259,38 +259,38 @@ const Signup = () => {
 
           <Link
             to="/login"
-            className="px-4 py-2 rounded-xl text-sm font-medium text-[#FAF8F5] bg-[#141311]/45 hover:bg-[#141311]/65 border border-[#FAF8F5]/20 backdrop-blur-md transition-colors"
+            className="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-[#FAF8F5] bg-[#141311]/50 hover:bg-[#141311]/70 border border-[#FAF8F5]/15 backdrop-blur-md transition-colors"
           >
             Sign in
           </Link>
         </div>
       </header>
 
-      {/* Main Hero & Floating Registration Card */}
-      <main className="relative z-10 flex-1 flex items-center justify-center px-5 sm:px-8 py-4 sm:py-8">
-        <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+      {/* Main Tightly Fitted Content */}
+      <main className="relative z-10 flex-1 flex items-center justify-center px-5 sm:px-6 py-2">
+        <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
           {/* Left Floating Editorial Copy */}
-          <div className="hidden lg:block lg:col-span-5 space-y-5 text-[#FAF8F5]">
-            <div className="inline-flex items-center gap-2.5 px-3 py-1 rounded-full bg-[#141311]/45 border border-[#FAF8F5]/20 backdrop-blur-md">
-              <span className="w-2 h-2 rounded-full bg-indigo-500" aria-hidden="true" />
-              <span className="text-xs font-medium tracking-wide text-[#FAF8F5]/95">
+          <div className="hidden lg:block lg:col-span-5 space-y-4 text-[#FAF8F5]">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#141311]/55 border border-[#FAF8F5]/15 backdrop-blur-md">
+              <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" aria-hidden="true" />
+              <span className="text-xs font-medium tracking-wide text-[#FAF8F5]/90">
                 {form.role === 'alumni' ? 'Alumni Registration' : 'Student Registration'}
               </span>
             </div>
 
-            <h1 className="font-editorial text-4xl xl:text-[44px] font-medium leading-[1.12] tracking-[-0.02em] text-[#FAF8F5] drop-shadow-sm">
+            <h1 className="font-editorial text-4xl xl:text-[42px] font-medium leading-[1.14] tracking-[-0.02em] text-[#FAF8F5]">
               A lifelong network built around your campus.
             </h1>
 
-            <p className="text-[15px] leading-relaxed text-[#FAF8F5]/85 drop-shadow-sm">
+            <p className="text-sm leading-relaxed text-[#FAF8F5]/80">
               Create your verified institutional profile to connect with mentors, explore placement drives, and support your campus community.
             </p>
 
-            <div className="pt-2 flex flex-wrap items-center gap-2.5">
+            <div className="pt-1 flex flex-wrap items-center gap-2">
               {['Verified Network', 'Direct Messaging', 'Career Growth'].map((tag) => (
                 <span
                   key={tag}
-                  className="px-3.5 py-1.5 rounded-full text-xs font-medium text-[#FAF8F5]/90 bg-[#141311]/40 border border-[#FAF8F5]/15 backdrop-blur-sm"
+                  className="px-3 py-1 rounded-full text-xs font-medium text-[#FAF8F5]/85 bg-[#141311]/45 border border-[#FAF8F5]/15"
                 >
                   {tag}
                 </span>
@@ -298,66 +298,61 @@ const Signup = () => {
             </div>
           </div>
 
-          {/* Right Floating Registration Card */}
-          <div className="lg:col-span-7 w-full max-w-[490px] mx-auto lg:ml-auto lg:mr-0">
-            <div className="rounded-2xl bg-[#FAF8F5]/[0.96] dark:bg-[#1A1815]/[0.94] backdrop-blur-md border border-white/70 dark:border-slate-700/80 shadow-[0_24px_60px_-15px_rgba(20,19,17,0.5)] p-6 sm:p-8">
-              <div className="space-y-1 mb-5">
-                <h2 className="font-editorial text-3xl font-medium tracking-[-0.02em] text-slate-900 dark:text-slate-50">
+          {/* Right Compact Floating Registration Card */}
+          <div className="lg:col-span-7 w-full max-w-[465px] mx-auto lg:ml-auto lg:mr-0">
+            <div className="rounded-2xl bg-[#FAF8F5]/[0.97] dark:bg-[#1C1A17]/[0.96] backdrop-blur-md border border-white/75 dark:border-slate-800 shadow-[0_20px_50px_-15px_rgba(20,19,17,0.55)] p-5 sm:p-6">
+              <div className="space-y-0.5 mb-4">
+                <h2 className="font-editorial text-[26px] leading-tight font-medium tracking-[-0.02em] text-slate-900 dark:text-slate-50">
                   Create your account
                 </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-400">
-                  Select your role and institution to join your campus network.
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+                  Choose your role and institution to get started.
                 </p>
               </div>
 
-              <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+              <form onSubmit={handleSubmit} className="space-y-3" noValidate>
                 {error && (
                   <div
                     role="alert"
-                    className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-sm text-rose-700 dark:text-rose-300"
+                    className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-xs sm:text-sm text-rose-700 dark:text-rose-300"
                   >
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>{error}</span>
                   </div>
                 )}
 
-                {/* Role Selector */}
-                <div>
-                  <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    I am registering as
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
-                    <button
-                      type="button"
-                      onClick={() => handleRoleChange('student')}
-                      aria-pressed={form.role === 'student'}
-                      className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-sm font-medium transition-colors ${
-                        form.role === 'student'
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      <GraduationCap className="w-4 h-4" aria-hidden="true" />
-                      Student
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRoleChange('alumni')}
-                      aria-pressed={form.role === 'alumni'}
-                      className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-sm font-medium transition-colors ${
-                        form.role === 'alumni'
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      <Building2 className="w-4 h-4" aria-hidden="true" />
-                      Alumni
-                    </button>
-                  </div>
+                {/* Compact Role Selector */}
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => handleRoleChange('student')}
+                    aria-pressed={form.role === 'student'}
+                    className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md text-xs sm:text-sm font-medium transition-colors ${
+                      form.role === 'student'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <GraduationCap className="w-4 h-4" aria-hidden="true" />
+                    Student
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRoleChange('alumni')}
+                    aria-pressed={form.role === 'alumni'}
+                    className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md text-xs sm:text-sm font-medium transition-colors ${
+                      form.role === 'alumni'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Building2 className="w-4 h-4" aria-hidden="true" />
+                    Alumni
+                  </button>
                 </div>
 
-                {/* Name & Email Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {/* Name & Email */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <Input
                     id="signup-name"
                     name="name"
@@ -385,50 +380,63 @@ const Signup = () => {
                   />
                 </div>
 
-                {/* College Selection */}
-                <div>
-                  <label
-                    htmlFor="signup-college"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    College / Institution
-                  </label>
-                  <div className="relative">
-                    <div className="pointer-events-none absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 dark:text-slate-500">
-                      <Building2 className="h-4 w-4" aria-hidden="true" />
-                    </div>
-                    <select
-                      id="signup-college"
-                      name="collegeId"
-                      required
-                      value={form.collegeId}
-                      onChange={handleChange}
-                      disabled={loadingColleges}
-                      style={{ WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none' }}
-                      className="block w-full appearance-none rounded-lg border border-slate-300 dark:border-slate-700 py-2.5 pl-10 pr-9 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:border-indigo-500 dark:focus:border-indigo-400 focus:ring-indigo-500/25 dark:focus:ring-indigo-400/25 disabled:opacity-60 transition-colors"
+                {/* College & Optional Batch */}
+                <div className={form.role === 'alumni' ? 'grid grid-cols-1 sm:grid-cols-3 gap-3' : ''}>
+                  <div className={form.role === 'alumni' ? 'sm:col-span-2' : ''}>
+                    <label
+                      htmlFor="signup-college"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                     >
-                      <option value="">
-                        {loadingColleges ? 'Loading institutions...' : 'Select your college'}
-                      </option>
-                      {colleges.map((c) => (
-                        <option key={c._id} value={c._id}>
-                          {c.name}
+                      College / Institution
+                    </label>
+                    <div className="relative">
+                      <div className="pointer-events-none absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 dark:text-slate-500">
+                        <Building2 className="h-4 w-4" aria-hidden="true" />
+                      </div>
+                      <select
+                        id="signup-college"
+                        name="collegeId"
+                        required
+                        value={form.collegeId}
+                        onChange={handleChange}
+                        disabled={loadingColleges}
+                        className="block w-full appearance-none rounded-lg border border-slate-300 dark:border-slate-700 py-2 pl-10 pr-8 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:border-indigo-500 dark:focus:border-indigo-400 focus:ring-indigo-500/25 dark:focus:ring-indigo-400/25 disabled:opacity-60 transition-colors"
+                      >
+                        <option value="">
+                          {loadingColleges ? 'Loading institutions...' : 'Select your college'}
                         </option>
-                      ))}
-                      <option value="other">+ My college is not listed (Add new)</option>
-                    </select>
-                    <div className="pointer-events-none absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 dark:text-slate-500">
-                      <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                        {colleges.map((c) => (
+                          <option key={c._id} value={c._id}>
+                            {c.name}
+                          </option>
+                        ))}
+                        <option value="other">+ Add new college</option>
+                      </select>
+                      <div className="pointer-events-none absolute inset-y-0 right-0 pr-2.5 flex items-center text-slate-400 dark:text-slate-500">
+                        <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                      </div>
                     </div>
                   </div>
+
+                  {form.role === 'alumni' && (
+                    <Input
+                      id="signup-batch"
+                      name="batch"
+                      type="number"
+                      label="Batch year"
+                      required
+                      min={MIN_BATCH_YEAR}
+                      max={MAX_BATCH_YEAR}
+                      value={form.batch}
+                      onChange={handleChange}
+                      placeholder="2022"
+                    />
+                  )}
                 </div>
 
                 {/* New College Details */}
                 {form.collegeId === 'other' && (
-                  <div className="p-4 rounded-xl bg-slate-100/70 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-3">
-                    <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                      Submit your institution details for administrator onboarding.
-                    </p>
+                  <div className="p-3 rounded-xl bg-slate-100/70 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-2.5">
                     <Input
                       id="signup-pending-college"
                       name="pendingCollege"
@@ -440,7 +448,7 @@ const Signup = () => {
                       onChange={handleChange}
                       placeholder="e.g., National Institute of Technology"
                     />
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <Input
                         id="signup-pending-address"
                         name="pendingCollegeAddress"
@@ -450,7 +458,7 @@ const Signup = () => {
                         required
                         value={form.pendingCollegeAddress}
                         onChange={handleChange}
-                        placeholder="e.g., Bengaluru, India"
+                        placeholder="Bengaluru, India"
                       />
                       <Input
                         id="signup-pending-website"
@@ -466,25 +474,8 @@ const Signup = () => {
                   </div>
                 )}
 
-                {/* Alumni Graduation Year */}
-                {form.role === 'alumni' && (
-                  <Input
-                    id="signup-batch"
-                    name="batch"
-                    type="number"
-                    label="Graduation year"
-                    icon={GraduationCap}
-                    required
-                    min={MIN_BATCH_YEAR}
-                    max={MAX_BATCH_YEAR}
-                    value={form.batch}
-                    onChange={handleChange}
-                    placeholder="e.g., 2022"
-                  />
-                )}
-
                 {/* Password Fields (Strictly Masked — Zero Reveal Toggles) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="w-full">
                     <label
                       htmlFor="signup-password"
@@ -510,7 +501,7 @@ const Signup = () => {
                         value={form.password}
                         onChange={handleChange}
                         placeholder="Min. 8 chars, mixed"
-                        className="block w-full rounded-lg border border-slate-300 dark:border-slate-700 py-2.5 pl-10 pr-3.5 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:border-indigo-500 dark:focus:border-indigo-400 focus:ring-indigo-500/25 dark:focus:ring-indigo-400/25 transition-colors duration-150"
+                        className="block w-full rounded-lg border border-slate-300 dark:border-slate-700 py-2 pl-10 pr-3 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:border-indigo-500 dark:focus:border-indigo-400 focus:ring-indigo-500/25 dark:focus:ring-indigo-400/25 transition-colors duration-150"
                       />
                     </div>
                   </div>
@@ -540,7 +531,7 @@ const Signup = () => {
                         value={form.confirmPassword}
                         onChange={handleChange}
                         placeholder="Re-enter password"
-                        className="block w-full rounded-lg border border-slate-300 dark:border-slate-700 py-2.5 pl-10 pr-3.5 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:border-indigo-500 dark:focus:border-indigo-400 focus:ring-indigo-500/25 dark:focus:ring-indigo-400/25 transition-colors duration-150"
+                        className="block w-full rounded-lg border border-slate-300 dark:border-slate-700 py-2 pl-10 pr-3 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:border-indigo-500 dark:focus:border-indigo-400 focus:ring-indigo-500/25 dark:focus:ring-indigo-400/25 transition-colors duration-150"
                       />
                     </div>
                   </div>
@@ -551,16 +542,16 @@ const Signup = () => {
                 <Button
                   type="submit"
                   variant="primary"
-                  size="lg"
+                  size="md"
                   loading={isSubmitting}
-                  className="w-full mt-1"
+                  className="w-full py-2.5"
                 >
                   {isSubmitting ? 'Creating account...' : 'Create account'}
                   {!isSubmitting && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
                 </Button>
               </form>
 
-              <p className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 text-center text-sm text-slate-600 dark:text-slate-400">
+              <p className="mt-4 pt-3.5 border-t border-slate-200 dark:border-slate-800 text-center text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                 Already have an account?{' '}
                 <Link
                   to="/login"
@@ -574,9 +565,9 @@ const Signup = () => {
         </div>
       </main>
 
-      {/* Subtle Footer */}
-      <footer className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 py-4 text-center lg:text-left">
-        <p className="text-xs text-[#FAF8F5]/70">
+      {/* Compact Footer */}
+      <footer className="relative z-10 w-full max-w-5xl mx-auto px-5 sm:px-6 py-2.5 text-center lg:text-left">
+        <p className="text-[11px] text-[#FAF8F5]/60">
           Campus Nexus &middot; Institutional Student &amp; Alumni Network
         </p>
       </footer>
