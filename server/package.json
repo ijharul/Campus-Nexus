@@ -1,0 +1,45 @@
+{
+  "name": "campus-nexus-server",
+  "version": "2.0.0",
+  "description": "Backend API for Campus Nexus institutional alumni and student networking platform",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "nodemon src/index.js",
+    "test": "node --test tests/*.test.js",
+    "db:reset": "node src/scripts/dbReset.js",
+    "superadmin:rotate": "node scripts/rotate_super_admin.js"
+  },
+  "type": "module",
+  "keywords": [
+    "alumni",
+    "api",
+    "mern"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cloudinary": "^2.2.0",
+    "compression": "^1.8.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^8.3.0",
+    "multer": "^2.5.0",
+    "nodemailer": "^8.0.5",
+    "openai": "^4.104.0",
+    "pdf-parse": "^2.4.5",
+    "razorpay": "^2.9.6",
+    "socket.io": "^4.8.3",
+    "streamifier": "^0.1.1"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^12.0.0",
+    "nodemon": "^3.1.0",
+    "supertest": "^7.3.2"
+  }
+}
