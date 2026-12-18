@@ -134,6 +134,7 @@ function App() {
                       <Route path="/student/dashboard" element={<StudentDashboard />} />
                       <Route path="/student/planner" element={<StudentPlanner />} />
                       <Route path="/opportunity-hub" element={<OpportunityHub />} />
+                      <Route path="/ai" element={<CareerAssistant />} />
                       <Route path="/pricing" element={<Pricing />} />
                     </Route>
 
@@ -141,14 +142,13 @@ function App() {
                     <Route element={<ProtectedRoute allowedRoles={ALUMNI_ONLY} />}>
                       <Route path="/alumni/dashboard" element={<AlumniDashboard />} />
                       <Route path="/alumni/donations" element={<AlumniDonations />} />
+                      <Route path="/career-switcher" element={<CareerSwitcher />} />
                     </Route>
 
                     {/* Student & Alumni shared routes */}
                     <Route element={<ProtectedRoute allowedRoles={STUDENT_AND_ALUMNI} />}>
                       <Route path="/mentorship" element={<Mentorship />} />
                       <Route path="/referrals" element={<Referrals />} />
-                      <Route path="/ai" element={<CareerAssistant />} />
-                      <Route path="/career-switcher" element={<CareerSwitcher />} />
                       <Route path="/momentum" element={<WeeklyMomentum />} />
                     </Route>
 

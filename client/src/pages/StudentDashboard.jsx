@@ -14,7 +14,6 @@ import {
   FileText,
   Map,
   Target,
-  Shuffle,
   CreditCard,
   Coins,
   ArrowRight,
@@ -105,14 +104,6 @@ const CAREER_TOOLS = [
     description: 'Compare your current skills against a target position.',
     costLabel: '1 token',
     tone: 'emerald',
-  },
-  {
-    to: '/career-switcher',
-    icon: Shuffle,
-    title: 'Career Switch',
-    description: 'Assess transition difficulty, transferable skills, and bridge steps.',
-    costLabel: '2 tokens',
-    tone: 'amber',
   },
 ];
 

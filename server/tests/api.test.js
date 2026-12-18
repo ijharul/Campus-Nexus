@@ -1884,6 +1884,19 @@ describe('Campus Nexus End-to-End Integration & Security Suite', () => {
       assert.equal(res.status, 503);
       assert.equal(res.body.errorCode, 'OPENAI_UNCONFIGURED');
 
+      // Role segregation: Student cannot call alumni-only Career Switcher; Alumni cannot call student-only Career Assistant
+      const studentSwitchRes = await request(app)
+        .post('/api/ai/career-switch')
+        .set(authHeader(state.studentAHighToken))
+        .send({ currentRole: 'Intern', targetRole: 'Backend Engineer' });
+      assert.equal(studentSwitchRes.status, 403);
+
+      const alumniAssistantRes = await request(app)
+        .post('/api/ai/career-roadmap')
+        .set(authHeader(state.alumniAToken))
+        .send({ goal: 'Staff Engineer' });
+      assert.equal(alumniAssistantRes.status, 403);
+
       const userAfter = await User.findById(state.studentAHigh._id).lean();
       assert.equal(userAfter.tokens, tokensBefore);
       assert.equal(userAfter.aiCallsToday || 0, callsBefore);

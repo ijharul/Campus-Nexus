@@ -115,7 +115,6 @@ const NAV_CONFIG = {
         { to: '/student/planner', icon: BookOpen, label: 'Goal Planner' },
         { to: '/momentum', icon: Activity, label: 'Weekly Activity' },
         { to: '/ai', icon: Sparkles, label: 'Career Assistant' },
-        { to: '/career-switcher', icon: Shuffle, label: 'Career Switcher' },
         { to: '/leaderboard', icon: Trophy, label: 'Leaderboard' },
         { to: '/pricing', icon: Gem, label: 'Plans & Tokens' },
       ],
@@ -138,7 +137,6 @@ const NAV_CONFIG = {
       section: 'Career & Community',
       items: [
         { to: '/momentum', icon: Activity, label: 'Weekly Activity' },
-        { to: '/ai', icon: Sparkles, label: 'Career Assistant' },
         { to: '/career-switcher', icon: Shuffle, label: 'Career Switcher' },
         { to: '/leaderboard', icon: Trophy, label: 'Leaderboard' },
       ],
