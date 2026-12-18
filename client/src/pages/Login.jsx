@@ -61,18 +61,22 @@ const Login = () => {
   };
 
   return (
-    <div className="relative min-h-screen flex flex-col justify-between overflow-x-hidden">
-      {/* Subtle Full-Bleed Campus Backdrop (Toned Down & Softly Blurred) */}
-      <div className="fixed inset-0 -z-10 bg-[#141311]">
+    <div className="relative min-h-screen flex flex-col justify-between overflow-x-hidden bg-[#141311]">
+      {/* Crisp Low-Opacity Full-Bleed Campus Backdrop (Identical Rich Dimming in Light & Dark Mode) */}
+      <div className="fixed inset-0 z-0 pointer-events-none bg-[#141311]">
         <img
           src="/assets/campus-hero-bg.jpg"
           alt=""
           aria-hidden="true"
-          className="w-full h-full object-cover object-center scale-105 blur-[2px] opacity-45 dark:opacity-30 select-none transition-opacity duration-300"
+          className="w-full h-full object-cover object-center opacity-35 select-none"
           loading="eager"
         />
         <div
-          className="absolute inset-0 bg-gradient-to-br from-[#141311]/75 via-[#141311]/55 to-[#141311]/75 dark:from-[#141311]/85 dark:via-[#141311]/75 dark:to-[#141311]/88"
+          className="absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(135deg, rgba(20,19,17,0.62) 0%, rgba(20,19,17,0.28) 50%, rgba(20,19,17,0.58) 100%)',
+          }}
           aria-hidden="true"
         />
       </div>
