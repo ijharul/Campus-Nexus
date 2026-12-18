@@ -86,10 +86,21 @@ const CareerSwitcher = () => {
   const abortControllerRef = useRef(null);
 
   useEffect(() => {
+    const syncController = new AbortController();
+    api
+      .get('/users/profile', { signal: syncController.signal })
+      .then(({ data }) => {
+        if (typeof data?.tokens === 'number') {
+          updateUser({ tokens: data.tokens, aiCallsToday: data.aiCallsToday });
+        }
+      })
+      .catch(() => {});
+
     return () => {
+      syncController.abort();
       abortControllerRef.current?.abort();
     };
-  }, []);
+  }, [updateUser]);
 
   const isStudent = user?.role === 'student';
   const tokenBalance = user?.tokens ?? 0;
@@ -172,19 +183,30 @@ const CareerSwitcher = () => {
       if (isCanceledError(err)) return;
 
       const status = err.response?.status;
+      const errorCode = err.response?.data?.errorCode;
       const serverMessage = err.response?.data?.message;
+      const serverRemainingTokens = err.response?.data?.remainingTokens;
+
+      if (typeof serverRemainingTokens === 'number') {
+        updateUser({ tokens: serverRemainingTokens });
+      }
+
+      const isTokenDepleted =
+        errorCode === 'INSUFFICIENT_TOKENS' ||
+        (status === 403 && /insufficient tokens/i.test(serverMessage || ''));
+
       let fallbackMessage = 'Unable to complete career switch analysis. Please try again.';
 
-      if (status === 403) {
+      if (isTokenDepleted) {
         fallbackMessage = 'Career Switch analysis requires 2 tokens.';
       } else if (status === 429) {
         fallbackMessage = 'Daily analysis limit reached (5/5). Your quota resets tomorrow.';
-      } else if (status === 503) {
-        fallbackMessage = 'AI service is currently unavailable. Please try again later.';
+      } else if (status === 503 || status === 502) {
+        fallbackMessage = 'Career Assistant service is temporarily unavailable. Your tokens were not deducted.';
       }
 
       const message = serverMessage || fallbackMessage;
-      setApiError({ status, message });
+      setApiError({ status, errorCode, isTokenDepleted, message });
       toast.error(message);
     } finally {
       if (abortControllerRef.current === controller) {
@@ -254,7 +276,7 @@ const CareerSwitcher = () => {
                     />
                     <p className="font-medium">{apiError.message}</p>
                   </div>
-                  {apiError.status === 403 && isStudent && (
+                  {apiError.isTokenDepleted && isStudent && (
                     <Link to="/pricing" className="btn-primary py-1.5 px-3 text-xs">
                       Get More Tokens
                     </Link>

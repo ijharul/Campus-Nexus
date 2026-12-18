@@ -11,14 +11,22 @@ const MAX_FIELD_CHARS = 1000;
 let cachedOpenAIClient = null;
 let cachedOpenAIKey = null;
 
+const createAiError = (message, statusCode, errorCode, extra = {}) => {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  if (errorCode) err.errorCode = errorCode;
+  Object.assign(err, extra);
+  return err;
+};
+
 const getOpenAIClient = () => {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) {
-    const err = new Error(
-      'Career Assistant service is not configured on the server.'
+    throw createAiError(
+      'Career Assistant service is not configured on the server.',
+      503,
+      'OPENAI_UNCONFIGURED'
     );
-    err.statusCode = 503;
-    throw err;
   }
 
   if (!cachedOpenAIClient || cachedOpenAIKey !== apiKey) {
@@ -36,13 +44,8 @@ const sanitizeText = (val, maxLen) => {
   return val.replace(/\0/g, '').trim().slice(0, maxLen);
 };
 
-const reserveAiUsage = async (userId, cost) => {
-  const now = new Date();
-  const startOfDay = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-  );
-
-  const updatedUser = await User.findOneAndUpdate(
+const runAtomicReserve = async (userId, cost, now, startOfDay) => {
+  return User.findOneAndUpdate(
     {
       _id: userId,
       tokens: { $gte: cost },
@@ -50,6 +53,8 @@ const reserveAiUsage = async (userId, cost) => {
         { lastUsedAI: null },
         { lastUsedAI: { $exists: false } },
         { lastUsedAI: { $lt: startOfDay } },
+        { aiCallsToday: null },
+        { aiCallsToday: { $exists: false } },
         { aiCallsToday: { $lt: DAILY_AI_LIMIT } },
       ],
     },
@@ -81,7 +86,15 @@ const reserveAiUsage = async (userId, cost) => {
   )
     .select('tokens aiCallsToday lastUsedAI')
     .lean();
+};
 
+export const reserveAiUsage = async (userId, cost) => {
+  const now = new Date();
+  const startOfDay = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  );
+
+  let updatedUser = await runAtomicReserve(userId, cost, now, startOfDay);
   if (updatedUser) {
     return updatedUser;
   }
@@ -91,37 +104,69 @@ const reserveAiUsage = async (userId, cost) => {
     .lean();
 
   if (!user) {
-    const err = new Error('User not found');
-    err.statusCode = 404;
-    throw err;
+    throw createAiError('User not found', 404, 'USER_NOT_FOUND');
   }
 
-  const isSameUtcDay =
-    user.lastUsedAI && new Date(user.lastUsedAI) >= startOfDay;
-  if (isSameUtcDay && (user.aiCallsToday || 0) >= DAILY_AI_LIMIT) {
-    const err = new Error(
-      'Daily AI limit reached (5/5). Your quota will reset tomorrow.'
+  // Repair legacy MongoDB documents where tokens/aiCallsToday/lastUsedAI were stored with non-standard BSON types
+  const numericTokens = Number.isFinite(Number(user.tokens)) ? Number(user.tokens) : 0;
+  const numericCalls = Number.isFinite(Number(user.aiCallsToday)) ? Number(user.aiCallsToday) : 0;
+  const parsedLastUsed = user.lastUsedAI ? new Date(user.lastUsedAI) : null;
+  const validLastUsed =
+    parsedLastUsed && !Number.isNaN(parsedLastUsed.getTime()) ? parsedLastUsed : null;
+
+  const needsNormalization =
+    typeof user.tokens !== 'number' ||
+    typeof user.aiCallsToday !== 'number' ||
+    (user.lastUsedAI != null && !(user.lastUsedAI instanceof Date));
+
+  if (needsNormalization) {
+    await User.collection.updateOne(
+      { _id: user._id },
+      {
+        $set: {
+          tokens: numericTokens,
+          aiCallsToday: numericCalls,
+          lastUsedAI: validLastUsed,
+        },
+      }
     );
-    err.statusCode = 429;
-    throw err;
+
+    updatedUser = await runAtomicReserve(userId, cost, now, startOfDay);
+    if (updatedUser) {
+      return updatedUser;
+    }
   }
 
-  if ((user.tokens || 0) < cost) {
-    const err = new Error(
+  const isSameUtcDay = Boolean(validLastUsed && validLastUsed >= startOfDay);
+  if (isSameUtcDay && numericCalls >= DAILY_AI_LIMIT) {
+    throw createAiError(
+      'Daily AI limit reached (5/5). Your quota will reset tomorrow.',
+      429,
+      'DAILY_LIMIT_REACHED',
+      { remainingTokens: numericTokens }
+    );
+  }
+
+  if (numericTokens < cost) {
+    throw createAiError(
       cost > 1
         ? `Insufficient tokens. This analysis requires ${cost} tokens.`
-        : 'Insufficient tokens. Please engage with the platform or upgrade your plan to earn more.'
+        : 'Insufficient tokens. Please engage with the platform or upgrade your plan to earn more.',
+      403,
+      'INSUFFICIENT_TOKENS',
+      { remainingTokens: numericTokens }
     );
-    err.statusCode = 403;
-    throw err;
   }
 
-  const err = new Error('Unable to reserve AI usage quota. Please try again.');
-  err.statusCode = 429;
-  throw err;
+  throw createAiError(
+    'Unable to reserve AI usage quota. Please try again.',
+    429,
+    'QUOTA_RESERVATION_CONFLICT',
+    { remainingTokens: numericTokens }
+  );
 };
 
-const refundAiUsage = async (userId, cost) => {
+export const refundAiUsage = async (userId, cost) => {
   try {
     await User.findByIdAndUpdate(userId, [
       {
@@ -139,10 +184,12 @@ const refundAiUsage = async (userId, cost) => {
 };
 
 const callOpenAIJson = async (openai, systemPrompt, userPrompt) => {
-  let completion;
-  try {
-    completion = await openai.chat.completions.create({
-      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+  const primaryModel = process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
+  const fallbackModel = 'gpt-3.5-turbo';
+
+  const requestCompletion = (model) =>
+    openai.chat.completions.create({
+      model,
       max_tokens: 1500,
       response_format: { type: 'json_object' },
       messages: [
@@ -150,15 +197,53 @@ const callOpenAIJson = async (openai, systemPrompt, userPrompt) => {
         { role: 'user', content: userPrompt },
       ],
     });
+
+  let completion;
+  try {
+    completion = await requestCompletion(primaryModel);
   } catch (error) {
-    if (error?.code === 'invalid_api_key' || error?.status === 401) {
-      const configError = new Error(
-        'Career Assistant service configuration is invalid.'
-      );
-      configError.statusCode = 503;
-      throw configError;
+    const isModelAccessError =
+      primaryModel !== fallbackModel &&
+      (error?.code === 'model_not_found' ||
+        error?.status === 404 ||
+        (error?.status === 403 && /model/i.test(error?.message || '')));
+
+    if (isModelAccessError) {
+      try {
+        completion = await requestCompletion(fallbackModel);
+      } catch (fallbackErr) {
+        error = fallbackErr;
+      }
     }
-    throw error;
+
+    if (!completion) {
+      if (error?.code === 'invalid_api_key' || error?.status === 401) {
+        throw createAiError(
+          'Career Assistant API key is invalid on the server. Your tokens were not deducted.',
+          503,
+          'OPENAI_KEY_INVALID'
+        );
+      }
+      if (error?.code === 'insufficient_quota' || error?.status === 429) {
+        throw createAiError(
+          'The server OpenAI API billing quota is exhausted. Please check OpenAI billing — your app tokens were not deducted.',
+          503,
+          'OPENAI_QUOTA_EXCEEDED'
+        );
+      }
+      if (error?.status === 403 || error?.status === 404) {
+        throw createAiError(
+          'The configured OpenAI model is unavailable for the server API key. Your tokens were not deducted.',
+          503,
+          'OPENAI_MODEL_UNAVAILABLE'
+        );
+      }
+      throw createAiError(
+        'Career Assistant is temporarily unavailable. Please try again shortly — your tokens were not deducted.',
+        502,
+        'OPENAI_UPSTREAM_ERROR'
+      );
+    }
   }
 
   const rawContent = completion?.choices?.[0]?.message?.content;

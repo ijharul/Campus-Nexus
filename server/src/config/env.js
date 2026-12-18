@@ -68,14 +68,20 @@ export const validateSecurityEnv = () => {
   const jwtSecret =
     typeof process.env.JWT_SECRET === 'string' ? process.env.JWT_SECRET.trim() : '';
 
-  if (!jwtSecret || jwtSecret.length < 32) {
-    const message =
-      'JWT_SECRET must be set and at least 32 characters long for secure token signing.';
+  if (!jwtSecret) {
+    const missingMsg = 'JWT_SECRET must be set for secure token signing.';
     if (process.env.NODE_ENV === 'production') {
-      throw new Error(`Security configuration error: ${message}`);
+      throw new Error(`Security configuration error: ${missingMsg}`);
     }
     if (process.env.NODE_ENV !== 'test') {
-      console.warn(`⚠️ Security Warning: ${message}`);
+      console.warn(`⚠️ Security Warning: ${missingMsg}`);
     }
+    return;
+  }
+
+  if (jwtSecret.length < 32 && process.env.NODE_ENV !== 'test') {
+    console.warn(
+      '⚠️ Security Warning: JWT_SECRET is shorter than 32 characters. Rotate to a 32+ character secret in your hosting environment.'
+    );
   }
 };

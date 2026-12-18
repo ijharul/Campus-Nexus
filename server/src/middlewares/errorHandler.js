@@ -70,6 +70,12 @@ const errorHandler = (err, req, res, next) => {
   }
 
   const responsePayload = { message };
+  if (err.errorCode) {
+    responsePayload.errorCode = err.errorCode;
+  }
+  if (typeof err.remainingTokens === 'number') {
+    responsePayload.remainingTokens = err.remainingTokens;
+  }
   if (process.env.NODE_ENV !== 'production') {
     responsePayload.stack = err.stack;
   }

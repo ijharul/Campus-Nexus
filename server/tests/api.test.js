@@ -1882,10 +1882,53 @@ describe('Campus Nexus End-to-End Integration & Security Suite', () => {
         .send({ goal: 'Become a Principal Distributed Systems Engineer' });
 
       assert.equal(res.status, 503);
+      assert.equal(res.body.errorCode, 'OPENAI_UNCONFIGURED');
 
       const userAfter = await User.findById(state.studentAHigh._id).lean();
       assert.equal(userAfter.tokens, tokensBefore);
       assert.equal(userAfter.aiCallsToday || 0, callsBefore);
+    });
+
+    it('reserves and refunds tokens cleanly even on legacy documents with string tokens, missing aiCallsToday, or string lastUsedAI', async () => {
+      const { reserveAiUsage, refundAiUsage } = await import(
+        '../src/controllers/aiController.js'
+      );
+
+      // 1. Legacy string tokens ("350") + string lastUsedAI + missing aiCallsToday
+      await User.collection.updateOne(
+        { _id: state.studentAHigh._id },
+        {
+          $set: { tokens: '350', lastUsedAI: new Date().toISOString() },
+          $unset: { aiCallsToday: '' },
+        }
+      );
+
+      const reserved1 = await reserveAiUsage(state.studentAHigh._id, 1);
+      assert.equal(reserved1.tokens, 349);
+      assert.equal(reserved1.aiCallsToday, 1);
+
+      // 2. Refund restores token and decrements daily count
+      await refundAiUsage(state.studentAHigh._id, 1);
+      const afterRefund = await User.findById(state.studentAHigh._id).lean();
+      assert.equal(afterRefund.tokens, 350);
+      assert.equal(afterRefund.aiCallsToday, 0);
+
+      // 3. Zero-token user returns 403 INSUFFICIENT_TOKENS with remainingTokens: 0
+      await User.findByIdAndUpdate(state.studentAHigh._id, { tokens: 0, aiCallsToday: 0 });
+      await assert.rejects(
+        () => reserveAiUsage(state.studentAHigh._id, 1),
+        (err) =>
+          err.statusCode === 403 &&
+          err.errorCode === 'INSUFFICIENT_TOKENS' &&
+          err.remainingTokens === 0
+      );
+
+      // Restore student tokens
+      await User.findByIdAndUpdate(state.studentAHigh._id, {
+        tokens: 350,
+        aiCallsToday: 0,
+        lastUsedAI: null,
+      });
     });
   });
 
