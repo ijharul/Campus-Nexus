@@ -44,7 +44,12 @@ router
 
 // Professional Identity & Verification
 router.put('/username', protect, updateUsername);
-router.post('/verify-request', protect, requestVerification);
+router.post(
+  '/verify-request',
+  protect,
+  authorize('student', 'alumni'),
+  requestVerification
+);
 
 // Directory (college-scoped by default, ?global=true for cross-college)
 router.get('/', protect, getUsers);

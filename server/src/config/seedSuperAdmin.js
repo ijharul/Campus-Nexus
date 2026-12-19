@@ -45,10 +45,48 @@ const seedSuperAdmin = async () => {
         return;
       }
 
+      let canUpdateEmail = false;
+      if (existing.email !== email) {
+        const emailConflict = await User.findOne({
+          email,
+          _id: { $ne: existing._id },
+        })
+          .select('_id role')
+          .lean();
+        if (emailConflict) {
+          if (process.env.NODE_ENV !== 'test') {
+            console.warn(
+              `⚠️ Skipping Super Admin email update: another account already owns ${email} (role: ${emailConflict.role}).`
+            );
+          }
+        } else {
+          canUpdateEmail = true;
+        }
+      }
+
       if (await existing.matchPassword(password)) {
+        const updates = {};
+        if (existing.failedLoginAttempts > 0 || existing.lockUntil) {
+          updates.failedLoginAttempts = 0;
+          updates.lockUntil = null;
+        }
+        if (canUpdateEmail) {
+          updates.email = email;
+        }
+        if (Object.keys(updates).length > 0) {
+          await User.updateOne({ _id: existing._id }, { $set: updates });
+          if (process.env.NODE_ENV !== 'test') {
+            console.log(
+              '✅ Super Admin account state synchronized from environment configuration.'
+            );
+          }
+        }
         return;
       }
 
+      if (canUpdateEmail) {
+        existing.email = email;
+      }
       existing.password = password;
       existing.passwordChangedAt = new Date();
       existing.failedLoginAttempts = 0;

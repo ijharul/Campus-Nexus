@@ -14,7 +14,7 @@ const goalSchema = new mongoose.Schema(
     },
     description: {
       type: String,
-      required: [true, 'Goal description is required'],
+      default: '',
     },
     targetDate: {
       type: Date,

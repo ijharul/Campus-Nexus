@@ -1,5 +1,5 @@
 import { useState, useContext, useRef, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import api from '../services/api';
 import toast from 'react-hot-toast';
 import { AuthContext } from '../contexts/AuthContext';
@@ -58,6 +58,9 @@ const TOOLS = [
     features: ['Missing skills', 'Priority ranking', 'Learning focus'],
   },
 ];
+
+const VALID_TABS = new Set(TOOLS.map((tool) => tool.id));
+const resolveValidTab = (rawTab) => (VALID_TABS.has(rawTab) ? rawTab : 'resume');
 
 const isCanceledError = (error) =>
   error?.code === 'ERR_CANCELED' || error?.name === 'CanceledError';
@@ -140,7 +143,9 @@ const ResultSection = ({ title, tone = 'slate', children }) => {
 
 export default function CareerAssistant() {
   const { user, updateUser } = useContext(AuthContext);
-  const [activeTab, setActiveTab] = useState('resume');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const [activeTab, setActiveTab] = useState(() => resolveValidTab(tabParam));
   const [loadingTab, setLoadingTab] = useState(null);
   const [tabErrors, setTabErrors] = useState({ resume: null, roadmap: null, skills: null });
 
@@ -156,6 +161,23 @@ export default function CareerAssistant() {
 
   const fileInputRef = useRef(null);
   const abortControllerRef = useRef(null);
+
+  useEffect(() => {
+    setActiveTab(resolveValidTab(tabParam));
+  }, [tabParam]);
+
+  const handleTabChange = (tabId) => {
+    if (!VALID_TABS.has(tabId)) return;
+    setActiveTab(tabId);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('tab', tabId);
+        return next;
+      },
+      { replace: true }
+    );
+  };
 
   useEffect(() => {
     const syncController = new AbortController();
@@ -387,7 +409,7 @@ export default function CareerAssistant() {
               type="button"
               role="tab"
               aria-selected={isSelected}
-              onClick={() => setActiveTab(tool.id)}
+              onClick={() => handleTabChange(tool.id)}
               className={`text-left p-5 rounded-xl border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                 isSelected
                   ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-500 dark:border-indigo-500 shadow-sm'

@@ -13,6 +13,7 @@ import {
 import api from '../services/api';
 import { ThemeContext } from '../contexts/ThemeContext';
 import { evaluatePassword } from '../utils/passwordPolicy';
+import { extractApiError } from '../utils/apiError';
 import Button from '../components/ui/Button';
 import PasswordStrengthMeter from '../components/ui/PasswordStrengthMeter';
 import { Card, CardContent } from '../components/ui/Card';
@@ -45,25 +46,31 @@ const ResetPassword = () => {
     if (succeeded) return;
     setError('');
 
-    if (!token) {
-      setError('This reset link is invalid. Please request a new password reset email.');
+    const trimmedToken = token?.trim();
+    if (!trimmedToken) {
+      const message = 'This reset link is invalid. Please request a new password reset email.';
+      setError(message);
+      toast.error(message, { id: 'auth-reset-error' });
       return;
     }
 
     const passwordCheck = evaluatePassword(form.password);
     if (!passwordCheck.isValid) {
       setError(passwordCheck.message);
+      toast.error(passwordCheck.message, { id: 'auth-reset-error' });
       return;
     }
 
     if (form.password !== form.confirmPassword) {
-      setError('Passwords do not match.');
+      const message = 'Passwords do not match.';
+      setError(message);
+      toast.error(message, { id: 'auth-reset-error' });
       return;
     }
 
     setLoading(true);
     try {
-      await api.put(`/auth/resetpassword/${encodeURIComponent(token)}`, {
+      await api.put(`/auth/resetpassword/${encodeURIComponent(trimmedToken)}`, {
         password: form.password,
       });
       setSucceeded(true);
@@ -72,11 +79,12 @@ const ResetPassword = () => {
         navigate('/login', { replace: true });
       }, 2000);
     } catch (err) {
-      const message =
-        err.response?.data?.message ||
-        'Unable to reset password. Your link may have expired.';
-      setError(message);
-      toast.error(message);
+      const parsed = extractApiError(
+        err,
+        'Unable to reset password. Your link may have expired.'
+      );
+      setError(parsed.message);
+      toast.error(parsed.message, { id: 'auth-reset-error' });
     } finally {
       setLoading(false);
     }
@@ -196,9 +204,10 @@ const ResetPassword = () => {
                         autoCapitalize="none"
                         autoCorrect="off"
                         value={form.password}
-                        onChange={(e) =>
-                          setForm((prev) => ({ ...prev, password: e.target.value }))
-                        }
+                        onChange={(e) => {
+                          setForm((prev) => ({ ...prev, password: e.target.value }));
+                          if (error) setError('');
+                        }}
                         placeholder="Create a strong password"
                         disabled={loading || succeeded}
                         className="block w-full rounded-lg border border-slate-300 dark:border-slate-700 py-2.5 pl-10 pr-3.5 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:border-indigo-500 dark:focus:border-indigo-400 focus:ring-indigo-500/25 dark:focus:ring-indigo-400/25 disabled:opacity-60 transition-colors"
@@ -231,9 +240,10 @@ const ResetPassword = () => {
                         autoCapitalize="none"
                         autoCorrect="off"
                         value={form.confirmPassword}
-                        onChange={(e) =>
-                          setForm((prev) => ({ ...prev, confirmPassword: e.target.value }))
-                        }
+                        onChange={(e) => {
+                          setForm((prev) => ({ ...prev, confirmPassword: e.target.value }));
+                          if (error) setError('');
+                        }}
                         placeholder="Re-enter your new password"
                         disabled={loading || succeeded}
                         className="block w-full rounded-lg border border-slate-300 dark:border-slate-700 py-2.5 pl-10 pr-3.5 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:border-indigo-500 dark:focus:border-indigo-400 focus:ring-indigo-500/25 dark:focus:ring-indigo-400/25 disabled:opacity-60 transition-colors"

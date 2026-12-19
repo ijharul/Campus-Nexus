@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import api from '../services/api';
 import toast from 'react-hot-toast';
 import { ThemeContext } from '../contexts/ThemeContext';
+import { AuthContext } from '../contexts/AuthContext';
 import {
   Activity,
   MessageSquare,
@@ -59,6 +60,8 @@ const ActivitySkeleton = () => (
 
 const WeeklyMomentum = () => {
   const { isDark } = useContext(ThemeContext);
+  const { user } = useContext(AuthContext);
+  const isAlumni = user?.role === 'alumni';
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -106,7 +109,7 @@ const WeeklyMomentum = () => {
           const chats = Number(day?.chats) || 0;
           const applications = Number(day?.applications) || 0;
           const mentorships = Number(day?.mentorships) || 0;
-          const rowTotal = Number(day?.total) || chats + applications + mentorships;
+          const rowTotal = chats + applications + mentorships;
           return {
             date: day?.date || '',
             label: day?.label || '',
@@ -120,21 +123,21 @@ const WeeklyMomentum = () => {
 
     const chatsTotal =
       Number(
-        data?.summary?.chatMessages ??
+        data?.summary?.chats ??
           data?.chats ??
           dailyBreakdown.reduce((sum, day) => sum + day.chats, 0)
       ) || 0;
 
     const applicationsTotal =
       Number(
-        data?.summary?.referralRequests ??
+        data?.summary?.applications ??
           data?.applications ??
           dailyBreakdown.reduce((sum, day) => sum + day.applications, 0)
       ) || 0;
 
     const mentorshipsTotal =
       Number(
-        data?.summary?.mentorshipRequests ??
+        data?.summary?.mentorships ??
           data?.mentorships ??
           dailyBreakdown.reduce((sum, day) => sum + day.mentorships, 0)
       ) || 0;
@@ -284,29 +287,34 @@ const WeeklyMomentum = () => {
         />
       </div>
 
-      {/* Empty State when 0 total actions */}
-      {!error && metrics.totalActions === 0 ? (
-        <EmptyState
-          icon={BarChart3}
-          title="No activity recorded in the last 7 days"
-          description="Your weekly chart will populate automatically as you message connections, submit referral applications, or request mentorship."
-          action={
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
-              <Link to="/directory" className="btn-primary text-xs h-9 px-3.5">
-                Explore Directory
-                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </Link>
-              <Link to="/mentorship" className="btn-secondary text-xs h-9 px-3.5">
-                Find a Mentor
-              </Link>
-              <Link to="/referrals" className="btn-secondary text-xs h-9 px-3.5">
-                Browse Referrals
-              </Link>
-            </div>
-          }
-        />
-      ) : (
-        <>
+      {/* Empty State or Charts (only rendered when data loaded without error) */}
+      {!error && data && (
+        metrics.totalActions === 0 ? (
+          <EmptyState
+            icon={BarChart3}
+            title="No activity recorded in the last 7 days"
+            description={
+              isAlumni
+                ? 'Your weekly chart will populate automatically as you message connections, respond to mentorship requests, or manage referrals.'
+                : 'Your weekly chart will populate automatically as you message connections, submit referral applications, or request mentorship.'
+            }
+            action={
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <Link to="/directory" className="btn-primary text-xs h-9 px-3.5">
+                  Explore Directory
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </Link>
+                <Link to="/mentorship" className="btn-secondary text-xs h-9 px-3.5">
+                  {isAlumni ? 'Review Mentorship Requests' : 'Find a Mentor'}
+                </Link>
+                <Link to="/referrals" className="btn-secondary text-xs h-9 px-3.5">
+                  {isAlumni ? 'Manage Referrals' : 'Browse Referrals'}
+                </Link>
+              </div>
+            }
+          />
+        ) : (
+          <>
           {/* Charts Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* 7-Day Area Chart */}
@@ -518,6 +526,7 @@ const WeeklyMomentum = () => {
             </Card>
           </div>
         </>
+        )
       )}
     </div>
   );

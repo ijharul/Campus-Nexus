@@ -151,29 +151,32 @@ const LifecycleStepper = ({ currentStatus, history }) => {
 const Referrals = () => {
   const { user } = useContext(AuthContext);
   const userId = user?._id || null;
-  const isStudent = user?.role === 'student';
+  const userRole = user?.role || null;
+  const isStudent = userRole === 'student';
 
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [showModal, setShowModal] = useState(false);
   const [alumniList, setAlumniList] = useState([]);
+  const [loadingAlumni, setLoadingAlumni] = useState(false);
+  const [alumniError, setAlumniError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
-  const [updatingId, setUpdatingId] = useState(null);
+  const [busyActions, setBusyActions] = useState({});
   const [formData, setFormData] = useState(INITIAL_FORM);
 
   const resumeInputRef = useRef(null);
 
   const fetchRequests = useCallback(
     async (signal) => {
-      if (!user || !userId) {
+      if (!userId || !userRole) {
         setLoading(false);
         return;
       }
       setError(null);
       try {
         const endpoint =
-          user.role === 'student' ? '/referrals/my-requests' : '/referrals/incoming';
+          userRole === 'student' ? '/referrals/my-requests' : '/referrals/incoming';
         const { data } = await api.get(endpoint, { signal });
         setRequests(Array.isArray(data) ? data : []);
       } catch (err) {
@@ -185,32 +188,37 @@ const Referrals = () => {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [user, userId]
+    [userId, userRole]
   );
 
   const fetchAlumniList = useCallback(async (signal) => {
+    setLoadingAlumni(true);
+    setAlumniError(null);
     try {
-      const { data } = await api.get('/users?role=alumni', { signal });
+      const { data } = await api.get('/users?role=alumni&limit=100', { signal });
       setAlumniList(Array.isArray(data) ? data : []);
     } catch (err) {
       if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
       setAlumniList([]);
+      setAlumniError(err.response?.data?.message || 'Unable to load alumni contacts.');
+    } finally {
+      if (!signal?.aborted) setLoadingAlumni(false);
     }
   }, []);
 
   useEffect(() => {
-    if (!user || !userId) {
+    if (!userId || !userRole) {
       setLoading(false);
       return;
     }
     const controller = new AbortController();
     setLoading(true);
     fetchRequests(controller.signal);
-    if (user.role === 'student') {
+    if (userRole === 'student') {
       fetchAlumniList(controller.signal);
     }
     return () => controller.abort();
-  }, [user, userId, fetchRequests, fetchAlumniList]);
+  }, [userId, userRole, fetchRequests, fetchAlumniList]);
 
   const closeModal = useCallback(() => {
     setShowModal(false);
@@ -229,8 +237,8 @@ const Referrals = () => {
   }, [showModal, submitting, closeModal]);
 
   const updateStatus = async (id, status) => {
-    if (updatingId === id) return;
-    setUpdatingId(id);
+    if (busyActions[id]) return;
+    setBusyActions((prev) => ({ ...prev, [id]: status }));
     try {
       await api.put(`/referrals/${encodeURIComponent(id)}`, { status });
       toast.success(`Referral marked as ${status}.`);
@@ -238,7 +246,11 @@ const Referrals = () => {
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to update referral status.');
     } finally {
-      setUpdatingId(null);
+      setBusyActions((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     }
   };
 
@@ -367,6 +379,7 @@ const Referrals = () => {
             onClick={() => {
               setLoading(true);
               fetchRequests();
+              if (isStudent) fetchAlumniList();
             }}
             className="shrink-0"
           >
@@ -376,7 +389,7 @@ const Referrals = () => {
       )}
 
       {/* ── Referral Cards ── */}
-      {requests.length === 0 ? (
+      {!error && requests.length === 0 ? (
         <EmptyState
           icon={Briefcase}
           title={isStudent ? 'No referral requests yet' : 'No incoming referral requests'}
@@ -394,7 +407,7 @@ const Referrals = () => {
             )
           }
         />
-      ) : (
+      ) : requests.length > 0 ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {requests.map((req) => {
             const targetUser = isStudent ? req.alumni : req.student;
@@ -402,7 +415,8 @@ const Referrals = () => {
 
             const avatarUrl = safeHref(targetUser.profilePicture);
             const resumeUrl = safeHref(req.resume);
-            const isBusy = updatingId === req._id;
+            const busyAction = busyActions[req._id] || null;
+            const isBusy = Boolean(busyAction);
             const canAlumniUpdate =
               !isStudent &&
               ['pending', 'accepted', 'referred', 'interview'].includes(req.status);
@@ -507,12 +521,14 @@ const Referrals = () => {
                       <Button
                         size="sm"
                         variant="primary"
-                        loading={isBusy}
+                        loading={busyAction === 'accepted'}
                         disabled={isBusy}
                         onClick={() => updateStatus(req._id, 'accepted')}
                         className="flex-1"
                       >
-                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                        {busyAction !== 'accepted' && (
+                          <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
                         Accept Request
                       </Button>
                     )}
@@ -521,12 +537,14 @@ const Referrals = () => {
                       <Button
                         size="sm"
                         variant="primary"
-                        loading={isBusy}
+                        loading={busyAction === 'referred'}
                         disabled={isBusy}
                         onClick={() => updateStatus(req._id, 'referred')}
                         className="flex-1"
                       >
-                        <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                        {busyAction !== 'referred' && (
+                          <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
                         Mark as Referred
                       </Button>
                     )}
@@ -535,12 +553,14 @@ const Referrals = () => {
                       <Button
                         size="sm"
                         variant="primary"
-                        loading={isBusy}
+                        loading={busyAction === 'interview'}
                         disabled={isBusy}
                         onClick={() => updateStatus(req._id, 'interview')}
                         className="flex-1"
                       >
-                        <Briefcase className="w-3.5 h-3.5" aria-hidden="true" />
+                        {busyAction !== 'interview' && (
+                          <Briefcase className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
                         Interview Scheduled
                       </Button>
                     )}
@@ -549,12 +569,14 @@ const Referrals = () => {
                       <Button
                         size="sm"
                         variant="primary"
-                        loading={isBusy}
+                        loading={busyAction === 'selected'}
                         disabled={isBusy}
                         onClick={() => updateStatus(req._id, 'selected')}
                         className="flex-1"
                       >
-                        <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
+                        {busyAction !== 'selected' && (
+                          <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
                         Mark Selected
                       </Button>
                     )}
@@ -562,11 +584,14 @@ const Referrals = () => {
                     <Button
                       size="sm"
                       variant="secondary"
+                      loading={busyAction === 'rejected'}
                       disabled={isBusy}
                       onClick={() => updateStatus(req._id, 'rejected')}
                       className="text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-900/60 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                     >
-                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      {busyAction !== 'rejected' && (
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
                       {req.status === 'pending' ? 'Decline' : 'Reject'}
                     </Button>
                   </div>
@@ -575,7 +600,7 @@ const Referrals = () => {
             );
           })}
         </div>
-      )}
+      ) : null}
 
       {/* ── New Referral Request Modal ── */}
       {showModal && (
@@ -623,13 +648,16 @@ const Referrals = () => {
                 <select
                   id="ref-alumni-select"
                   required
+                  disabled={loadingAlumni}
                   value={formData.alumniId}
                   onChange={(e) =>
                     setFormData((prev) => ({ ...prev, alumniId: e.target.value }))
                   }
-                  className="input-field cursor-pointer"
+                  className="input-field cursor-pointer disabled:opacity-60"
                 >
-                  <option value="">Choose an alumni contact...</option>
+                  <option value="">
+                    {loadingAlumni ? 'Loading alumni contacts...' : 'Choose an alumni contact...'}
+                  </option>
                   {alumniList.map((a) => (
                     <option key={a._id} value={a._id}>
                       {a.name}
@@ -637,6 +665,22 @@ const Referrals = () => {
                     </option>
                   ))}
                 </select>
+                {alumniError && (
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-3 py-2">
+                    <p className="text-xs text-rose-700 dark:text-rose-300">{alumniError}</p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      loading={loadingAlumni}
+                      onClick={() => fetchAlumniList()}
+                      className="shrink-0 h-7 px-2.5 text-xs"
+                    >
+                      {!loadingAlumni && <RefreshCw className="w-3 h-3" aria-hidden="true" />}
+                      Retry
+                    </Button>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

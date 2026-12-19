@@ -177,7 +177,8 @@ const VerificationSection = ({ onRefresh }) => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {requests.map((req) => {
             const graduationYear =
-              req.year || req.batch || req.verificationDetails?.graduationYear;
+              req.verificationDetails?.graduationYear || req.batch || null;
+            const academicYearLabel = req.year ? `Year ${req.year}` : null;
             const roleLabel =
               req.role === 'alumni'
                 ? 'Alumni'
@@ -251,14 +252,18 @@ const VerificationSection = ({ onRefresh }) => {
 
                   {/* Verification Details */}
                   <div className="rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 p-4 space-y-2.5 text-xs">
-                    {(req.branch || graduationYear) && (
+                    {(req.branch || academicYearLabel || graduationYear) && (
                       <div className="flex items-center justify-between gap-3">
                         <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
                           <GraduationCap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           Program / Batch
                         </span>
                         <span className="font-medium text-slate-900 dark:text-slate-100 text-right">
-                          {[req.branch, graduationYear ? `Class of ${graduationYear}` : null]
+                          {[
+                            req.branch,
+                            academicYearLabel,
+                            graduationYear ? `Class of ${graduationYear}` : null,
+                          ]
                             .filter(Boolean)
                             .join(' \u00B7 ')}
                         </span>

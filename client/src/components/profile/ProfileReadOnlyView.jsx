@@ -27,9 +27,16 @@ const ROLE_DISPLAY = {
   superAdmin: 'Super Admin',
 };
 
+const getCollegeId = (ref) => {
+  if (!ref) return null;
+  if (typeof ref === 'object') return ref._id ? String(ref._id) : null;
+  return String(ref);
+};
+
 const ProfileReadOnlyView = ({ profile, currentUser, onOpenReport }) => {
   if (!profile) return null;
 
+  const isMemberRole = ['student', 'alumni'].includes(profile.role);
   const collegeName = profile.collegeId?.name || profile.college || '';
   const verificationMeta = getVerificationMeta(profile.verificationStatus);
   const safeResumeUrl = safeHref(profile.resume);
@@ -41,6 +48,22 @@ const ProfileReadOnlyView = ({ profile, currentUser, onOpenReport }) => {
   const canMessage = ['student', 'alumni', 'collegeAdmin'].includes(currentUser?.role);
   const canRequestMentorship =
     currentUser?.role === 'student' && profile.role === 'alumni';
+
+  const isSelf = Boolean(
+    currentUser?._id &&
+      profile._id &&
+      String(currentUser._id) === String(profile._id)
+  );
+  const myCollegeId = getCollegeId(currentUser?.collegeId);
+  const targetCollegeId = getCollegeId(profile.collegeId);
+  const canReport = Boolean(
+    !isSelf &&
+      currentUser?.role !== 'superAdmin' &&
+      profile.role !== 'superAdmin' &&
+      myCollegeId &&
+      targetCollegeId &&
+      myCollegeId === targetCollegeId
+  );
 
   return (
     <div className="space-y-6">
@@ -69,12 +92,14 @@ const ProfileReadOnlyView = ({ profile, currentUser, onOpenReport }) => {
               <Badge tone="indigo">
                 {ROLE_DISPLAY[profile.role] || 'Member'}
               </Badge>
-              <Badge tone={verificationMeta.tone}>
-                {verificationMeta.label}
-              </Badge>
+              {isMemberRole && (
+                <Badge tone={verificationMeta.tone}>
+                  {verificationMeta.label}
+                </Badge>
+              )}
             </div>
 
-            {profile.username && (
+            {isMemberRole && profile.username && (
               <p className="text-sm text-slate-500 dark:text-slate-400">
                 @{profile.username}
               </p>
@@ -122,7 +147,7 @@ const ProfileReadOnlyView = ({ profile, currentUser, onOpenReport }) => {
               </Link>
             )}
 
-            {profile.username && profile.isPublic !== false && (
+            {isMemberRole && profile.username && profile.isPublic !== false && (
               <Link
                 to={`/u/${encodeURIComponent(profile.username)}`}
                 className="btn-secondary"
@@ -132,16 +157,18 @@ const ProfileReadOnlyView = ({ profile, currentUser, onOpenReport }) => {
               </Link>
             )}
 
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={onOpenReport}
-              aria-label={`Report ${profile.name || 'this user'}`}
-              className="text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-700"
-            >
-              <ShieldAlert className="w-4 h-4" aria-hidden="true" />
-              Report
-            </Button>
+            {canReport && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={onOpenReport}
+                aria-label={`Report ${profile.name || 'this user'}`}
+                className="text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-700"
+              >
+                <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+                Report
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>

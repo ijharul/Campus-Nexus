@@ -26,12 +26,32 @@ import EmptyState from '../components/ui/EmptyState';
 import { formatINR, formatDate } from '../utils/sanitizeUrl';
 
 const RAZORPAY_SCRIPT_SRC = 'https://checkout.razorpay.com/v1/checkout.js';
+const RAZORPAY_LOAD_TIMEOUT_MS = 10000;
+let razorpayScriptPromise = null;
 
 const isCampaignExpired = (endDate) => {
   if (!endDate) return false;
+  if (typeof endDate === 'string') {
+    const trimmed = endDate.trim();
+    const dateOnlyMatch = trimmed.match(
+      /^(\d{4})-(\d{2})-(\d{2})(?:$|T00:00:00(?:\.000)?Z$)/
+    );
+    if (dateOnlyMatch) {
+      const [, year, month, day] = dateOnlyMatch;
+      const endOfDay = new Date(
+        Number(year),
+        Number(month) - 1,
+        Number(day),
+        23,
+        59,
+        59,
+        999
+      );
+      return Date.now() > endOfDay.getTime();
+    }
+  }
   const parsed = new Date(endDate);
   if (Number.isNaN(parsed.getTime())) return false;
-  parsed.setHours(23, 59, 59, 999);
   return Date.now() > parsed.getTime();
 };
 
@@ -39,26 +59,84 @@ const loadRazorpayScript = () => {
   if (typeof window !== 'undefined' && window.Razorpay) {
     return Promise.resolve(true);
   }
+  if (razorpayScriptPromise) {
+    return razorpayScriptPromise;
+  }
 
-  return new Promise((resolve) => {
+  razorpayScriptPromise = new Promise((resolve) => {
+    let settled = false;
+    let timeoutId = null;
+
+    const finish = (ok, scriptEl) => {
+      if (settled) return;
+      settled = true;
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      if (!ok) {
+        razorpayScriptPromise = null;
+        if (scriptEl && scriptEl.parentNode) {
+          scriptEl.remove();
+        }
+      }
+      resolve(ok);
+    };
+
     const existing = document.querySelector(`script[src="${RAZORPAY_SCRIPT_SRC}"]`);
     if (existing) {
       if (window.Razorpay) {
-        resolve(true);
+        finish(true);
         return;
       }
-      existing.addEventListener('load', () => resolve(Boolean(window.Razorpay)), { once: true });
-      existing.addEventListener('error', () => resolve(false), { once: true });
-      return;
+      if (existing.dataset.razorpayState === 'loading') {
+        timeoutId = window.setTimeout(() => {
+          existing.dataset.razorpayState = 'failed';
+          finish(Boolean(window.Razorpay), existing);
+        }, RAZORPAY_LOAD_TIMEOUT_MS);
+        existing.addEventListener(
+          'load',
+          () => finish(Boolean(window.Razorpay), existing),
+          { once: true }
+        );
+        existing.addEventListener(
+          'error',
+          () => {
+            existing.dataset.razorpayState = 'failed';
+            existing.remove();
+            finish(false, existing);
+          },
+          { once: true }
+        );
+        return;
+      }
+      existing.remove();
     }
 
     const script = document.createElement('script');
     script.src = RAZORPAY_SCRIPT_SRC;
     script.async = true;
-    script.onload = () => resolve(Boolean(window.Razorpay));
-    script.onerror = () => resolve(false);
+    script.dataset.razorpayState = 'loading';
+
+    timeoutId = window.setTimeout(() => {
+      script.dataset.razorpayState = 'failed';
+      finish(Boolean(window.Razorpay), script);
+    }, RAZORPAY_LOAD_TIMEOUT_MS);
+
+    script.onload = () => {
+      const loaded = Boolean(window.Razorpay);
+      script.dataset.razorpayState = loaded ? 'loaded' : 'failed';
+      finish(loaded, script);
+    };
+    script.onerror = () => {
+      script.dataset.razorpayState = 'failed';
+      script.remove();
+      finish(false, script);
+    };
     document.body.appendChild(script);
   });
+
+  return razorpayScriptPromise;
 };
 
 const AlumniDonations = () => {
@@ -246,8 +324,8 @@ const AlumniDonations = () => {
         }
       });
 
-      modalOpened = true;
       paymentObject.open();
+      modalOpened = true;
     } catch (err) {
       const msg =
         err.response?.data?.message ||
@@ -360,13 +438,13 @@ const AlumniDonations = () => {
 
       {/* ── Campaigns Grid / Donation History ── */}
       {activeTab === 'campaigns' ? (
-        campaigns.length === 0 ? (
+        !error && campaigns.length === 0 ? (
           <EmptyState
             icon={Building2}
             title="No active campaigns right now"
             description="Check back soon for new scholarship funds and campus development initiatives."
           />
-        ) : (
+        ) : campaigns.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {campaigns.map((c) => {
               const goal = Number(c.goalAmount) || 0;
@@ -518,10 +596,10 @@ const AlumniDonations = () => {
               );
             })}
           </div>
-        )
-      ) : (
+        ) : null
+      ) : !error || myDonations.length > 0 ? (
         <Card className="overflow-hidden">
-          {myDonations.length === 0 ? (
+          {!error && myDonations.length === 0 ? (
             <div className="p-8">
               <EmptyState
                 icon={History}
@@ -596,7 +674,7 @@ const AlumniDonations = () => {
             </div>
           )}
         </Card>
-      )}
+      ) : null}
     </div>
   );
 };

@@ -51,11 +51,32 @@ export const sendChatRequest = async (req, res, next) => {
     }
 
     const receiver = await User.findById(normalizedReceiverId)
-      .select('_id isBlocked')
+      .select('_id isBlocked role collegeId isPublic')
       .lean();
     if (!receiver || receiver.isBlocked) {
       res.status(404);
       throw new Error('Target user is unavailable.');
+    }
+
+    if (receiver.role === 'superAdmin') {
+      res.status(403);
+      throw new Error('Cannot send chat requests to this user.');
+    }
+
+    const senderCollegeId = extractId(req.user.collegeId);
+    const receiverCollegeId = extractId(receiver.collegeId);
+    const isSameCollege = Boolean(
+      senderCollegeId && receiverCollegeId && senderCollegeId === receiverCollegeId
+    );
+
+    if (receiver.role === 'collegeAdmin' && !isSameCollege) {
+      res.status(403);
+      throw new Error('You can only send chat requests to administrators of your own college.');
+    }
+
+    if (receiver.isPublic === false && !isSameCollege) {
+      res.status(403);
+      throw new Error('This user only accepts chat requests from members of their own college.');
     }
 
     // Check both directions for existing pending or accepted requests
@@ -132,24 +153,30 @@ export const updateChatRequest = async (req, res, next) => {
       throw new Error('Invalid status. Permitted values: accepted, rejected.');
     }
 
-    const request = await ChatRequest.findById(requestId);
+    const request = await ChatRequest.findOneAndUpdate(
+      { _id: requestId, receiver: req.user._id, status: 'pending' },
+      { $set: { status } },
+      { new: true }
+    );
+
     if (!request) {
-      res.status(404);
-      throw new Error('Chat request not found');
-    }
+      const existing = await ChatRequest.findById(requestId)
+        .select('receiver status')
+        .lean();
 
-    if (request.receiver.toString() !== req.user._id.toString()) {
-      res.status(403);
-      throw new Error('Not authorized to update this request');
-    }
+      if (!existing) {
+        res.status(404);
+        throw new Error('Chat request not found');
+      }
 
-    if (request.status !== 'pending') {
+      if (existing.receiver.toString() !== req.user._id.toString()) {
+        res.status(403);
+        throw new Error('Not authorized to update this request');
+      }
+
       res.status(400);
       throw new Error('Only pending chat requests can be updated.');
     }
-
-    request.status = status;
-    await request.save();
 
     // Notify sender
     await createNotify({
@@ -504,13 +531,23 @@ export const toggleCall = async (req, res, next) => {
     }
 
     const currentUserId = req.user._id.toString();
-    const participants = isMentorship
-      ? [extractId(link.mentor), extractId(link.student)]
-      : [extractId(link.sender), extractId(link.receiver)];
 
-    if (!participants.includes(currentUserId)) {
-      res.status(403);
-      throw new Error('Not authorized to toggle call for this connection.');
+    if (isMentorship) {
+      if (extractId(link.mentor) !== currentUserId) {
+        res.status(403);
+        throw new Error('Not authorized to toggle call for this connection.');
+      }
+    } else {
+      const participants = [extractId(link.sender), extractId(link.receiver)];
+      if (!participants.includes(currentUserId)) {
+        res.status(403);
+        throw new Error('Not authorized to toggle call for this connection.');
+      }
+    }
+
+    if (link.status !== 'accepted') {
+      res.status(400);
+      throw new Error('Calls can only be toggled for accepted connections.');
     }
 
     link.callEnabled =

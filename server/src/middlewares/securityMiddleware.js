@@ -1,19 +1,21 @@
 import { rateLimit } from 'express-rate-limit';
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_SANITIZE_DEPTH = 20;
 
 /**
  * Recursively strips MongoDB operator keys (starting with `$` or containing `.`)
  * and prototype-pollution keys in-place without reassigning Express request properties.
  */
-const sanitizeObjectInPlace = (target, seen = new WeakSet()) => {
+const sanitizeObjectInPlace = (target, seen = new WeakSet(), depth = 0) => {
   if (!target || typeof target !== 'object') return;
+  if (depth > MAX_SANITIZE_DEPTH) return;
   if (seen.has(target)) return;
   seen.add(target);
 
   if (Array.isArray(target)) {
     for (let i = 0; i < target.length; i += 1) {
-      sanitizeObjectInPlace(target[i], seen);
+      sanitizeObjectInPlace(target[i], seen, depth + 1);
     }
     return;
   }
@@ -22,7 +24,7 @@ const sanitizeObjectInPlace = (target, seen = new WeakSet()) => {
     if (key.startsWith('$') || key.includes('.') || FORBIDDEN_KEYS.has(key)) {
       delete target[key];
     } else {
-      sanitizeObjectInPlace(target[key], seen);
+      sanitizeObjectInPlace(target[key], seen, depth + 1);
     }
   }
 };
@@ -70,6 +72,51 @@ export const authLimiter = rateLimit({
   skip: skipInTest,
   message: {
     message: 'Too many authentication attempts, please try again after 15 minutes.',
+  },
+});
+
+/**
+ * Granular rate limiter for login attempts (only counts failed attempts).
+ */
+export const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  limit: 20,
+  skipSuccessfulRequests: true,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  skip: skipInTest,
+  message: {
+    message:
+      'Too many failed sign-in attempts from your network. Please try again in 15 minutes.',
+  },
+});
+
+/**
+ * Granular rate limiter for new account registrations.
+ */
+export const signupLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  limit: 20,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  skip: skipInTest,
+  message: {
+    message:
+      'Too many registration attempts from your network. Please try again in 15 minutes.',
+  },
+});
+
+/**
+ * Strict rate limiter for forgot-password email triggers.
+ */
+export const forgotPasswordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  limit: 5,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  skip: skipInTest,
+  message: {
+    message: 'Too many password reset requests. Please try again in 15 minutes.',
   },
 });
 

@@ -6,6 +6,8 @@ import User from '../models/User.js';
 import CollegeRequest from '../models/CollegeRequest.js';
 import College from '../models/College.js';
 import {
+  getFrontendBaseUrl,
+  isEmailConfigured,
   sendCollegeRequestAlert,
   sendPasswordResetEmail,
 } from '../utils/emailService.js';
@@ -38,6 +40,17 @@ const generateToken = (id, role, collegeId) => {
 const buildUserPayload = (user, token) => {
   // SuperAdmin is the platform owner — do not expose subscription details
   const isPlatformOwner = user.role === 'superAdmin';
+  const isPlanExpired =
+    !isPlatformOwner &&
+    user.planStatus === 'active' &&
+    Boolean(user.expiryDate) &&
+    new Date(user.expiryDate).getTime() <= Date.now();
+  const normalizedPlanStatus = isPlatformOwner
+    ? 'none'
+    : isPlanExpired
+      ? 'expired'
+      : user.planStatus;
+
   return {
     _id: user._id,
     name: user.name,
@@ -50,7 +63,7 @@ const buildUserPayload = (user, token) => {
     profilePicture: user.profilePicture || '',
     verificationStatus: user.verificationStatus || 'none',
     planName: isPlatformOwner ? 'none' : user.planName,
-    planStatus: isPlatformOwner ? 'none' : user.planStatus,
+    planStatus: normalizedPlanStatus,
     paymentStatus: isPlatformOwner ? 'none' : user.paymentStatus,
     expiryDate: isPlatformOwner ? null : user.expiryDate,
     tokens: user.tokens,
@@ -150,6 +163,7 @@ export const registerUser = async (req, res, next) => {
         : '';
 
     let resolvedCollegeId = null;
+    let hasPendingCollegeRequest = false;
 
     if (!isOther) {
       if (
@@ -189,19 +203,14 @@ export const registerUser = async (req, res, next) => {
         );
       }
 
-      // 2. Check if there's already a pending request for this college
+      // 2. Check if there's already a pending request for this college; allow signup without duplicate request
       const existingRequest = await CollegeRequest.findOne({
         collegeName: exactNameRegex,
         status: 'pending',
       })
         .select('_id')
         .lean();
-      if (existingRequest) {
-        res.status(400);
-        throw new Error(
-          `A request for "${trimmedPendingCollege}" is already under review. We will notify the platform as soon as it's added.`
-        );
-      }
+      hasPendingCollegeRequest = Boolean(existingRequest);
     }
 
     const userData = {
@@ -229,14 +238,20 @@ export const registerUser = async (req, res, next) => {
 
     const user = await User.create(userData);
 
-    // Only create a formal CollegeRequest when user selected "Other" AND entered a college name
-    if (isOther && trimmedPendingCollege) {
-      await CollegeRequest.create({
-        collegeName: trimmedPendingCollege,
-        address: trimmedPendingAddress,
-        website: trimmedPendingWebsite,
-        requester: user._id,
-      });
+    // Only create a formal CollegeRequest when user selected "Other", entered a college name,
+    // and no pending request for that institution already exists
+    if (isOther && trimmedPendingCollege && !hasPendingCollegeRequest) {
+      try {
+        await CollegeRequest.create({
+          collegeName: trimmedPendingCollege,
+          address: trimmedPendingAddress,
+          website: trimmedPendingWebsite,
+          requester: user._id,
+        });
+      } catch (requestError) {
+        await User.findByIdAndDelete(user._id).catch(() => {});
+        throw requestError;
+      }
 
       // Dispatch email alert non-blocking so SMTP issues never fail signup
       sendCollegeRequestAlert({
@@ -248,7 +263,11 @@ export const registerUser = async (req, res, next) => {
     }
 
     const token = generateToken(user._id, user.role, user.collegeId);
-    res.status(201).json(buildUserPayload(user, token));
+    const payload = buildUserPayload(user, token);
+    if (isOther && trimmedPendingCollege) {
+      payload.collegeRequestPending = true;
+    }
+    res.status(201).json(payload);
   } catch (error) {
     next(error);
   }
@@ -285,18 +304,28 @@ export const authUser = async (req, res, next) => {
     }
 
     if (user.isBlocked) {
-      res.status(403);
-      throw new Error(
+      const suspendedErr = new Error(
         'Your account has been suspended. Please contact your administrator.'
       );
+      suspendedErr.errorCode = 'ACCOUNT_SUSPENDED';
+      res.status(403);
+      throw suspendedErr;
     }
 
     if (user.lockUntil && user.lockUntil.getTime() > Date.now()) {
-      const mins = Math.ceil((user.lockUntil.getTime() - Date.now()) / 60000);
-      res.status(423);
-      throw new Error(
+      const lockUntilMs = user.lockUntil.getTime();
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.ceil((lockUntilMs - Date.now()) / 1000)
+      );
+      const mins = Math.ceil((lockUntilMs - Date.now()) / 60000);
+      const lockErr = new Error(
         `Account temporarily locked due to too many failed login attempts. Try again in ${mins} minute(s) or reset your password.`
       );
+      lockErr.retryAfterSeconds = retryAfterSeconds;
+      lockErr.lockedUntil = new Date(lockUntilMs).toISOString();
+      res.status(423);
+      throw lockErr;
     }
 
     const isPasswordValid = await user.matchPassword(password);
@@ -321,11 +350,19 @@ export const authUser = async (req, res, next) => {
       );
 
       if (isNowLocked) {
+        const lockUntilMs = lockUntil.getTime();
+        const retryAfterSeconds = Math.max(
+          1,
+          Math.ceil((lockUntilMs - Date.now()) / 1000)
+        );
         const mins = Math.ceil(LOCKOUT_DURATION_MS / 60000);
-        res.status(423);
-        throw new Error(
+        const lockErr = new Error(
           `Account temporarily locked due to too many failed login attempts. Try again in ${mins} minute(s) or reset your password.`
         );
+        lockErr.retryAfterSeconds = retryAfterSeconds;
+        lockErr.lockedUntil = new Date(lockUntilMs).toISOString();
+        res.status(423);
+        throw lockErr;
       }
 
       res.status(401);
@@ -361,6 +398,13 @@ export const forgotPassword = async (req, res, next) => {
       throw new Error('Please provide a valid email address.');
     }
 
+    if (process.env.NODE_ENV === 'production' && !isEmailConfigured()) {
+      res.status(503);
+      throw new Error(
+        'Password reset email service is currently unavailable. Please contact your administrator.'
+      );
+    }
+
     const normalizedEmail = email.trim().toLowerCase();
     const user = await User.findOne({ email: normalizedEmail });
 
@@ -377,9 +421,7 @@ export const forgotPassword = async (req, res, next) => {
     const resetToken = user.getResetPasswordToken();
     await user.save({ validateBeforeSave: false });
 
-    const frontendUrl = (
-      process.env.FRONTEND_URL || 'https://campus-nexus-ten.vercel.app'
-    ).replace(/\/+$/, '');
+    const frontendUrl = getFrontendBaseUrl();
     const resetUrl = `${frontendUrl}/reset-password/${resetToken}`;
 
     try {
@@ -509,8 +551,10 @@ export const changePassword = async (req, res, next) => {
 
     const isCurrentMatch = await user.matchPassword(currentPassword);
     if (!isCurrentMatch) {
+      const invalidPasswordErr = new Error('Current password is incorrect.');
+      invalidPasswordErr.errorCode = 'INVALID_CURRENT_PASSWORD';
       res.status(401);
-      throw new Error('Current password is incorrect.');
+      throw invalidPasswordErr;
     }
 
     if (await user.matchPassword(newPassword)) {

@@ -49,47 +49,82 @@ export const getPlatformAnalytics = async (req, res, next) => {
                   pendingCollegeUsers: {
                     $sum: {
                       $cond: [
-                        {
-                          $and: [
-                            { $ne: ['$pendingCollege', null] },
-                            { $ne: ['$pendingCollege', ''] },
-                          ],
-                        },
+                        { $ne: [{ $ifNull: ['$pendingCollege', ''] }, ''] },
                         1,
                         0,
                       ],
                     },
                   },
                   totalTokensRemaining: {
-                    $sum: { $ifNull: ['$tokens', 0] },
+                    $sum: {
+                      $convert: {
+                        input: '$tokens',
+                        to: 'double',
+                        onError: 0,
+                        onNull: 0,
+                      },
+                    },
                   },
+                  // Prefer tracked tokensConsumed when > 0; fall back to plan allocation minus remaining tokens
                   // Plan allocations: Free: 50, Monthly: 350, Yearly: 1550 (default/none: 50)
                   totalTokensConsumed: {
                     $sum: {
-                      $max: [
-                        0,
+                      $cond: [
                         {
-                          $subtract: [
+                          $gt: [
                             {
-                              $switch: {
-                                branches: [
-                                  {
-                                    case: { $eq: ['$planName', 'Monthly'] },
-                                    then: 350,
-                                  },
-                                  {
-                                    case: { $eq: ['$planName', 'Yearly'] },
-                                    then: 1550,
-                                  },
-                                  {
-                                    case: { $eq: ['$planName', 'Free'] },
-                                    then: 50,
-                                  },
-                                ],
-                                default: 50,
+                              $convert: {
+                                input: '$tokensConsumed',
+                                to: 'double',
+                                onError: 0,
+                                onNull: 0,
                               },
                             },
-                            { $ifNull: ['$tokens', 0] },
+                            0,
+                          ],
+                        },
+                        {
+                          $convert: {
+                            input: '$tokensConsumed',
+                            to: 'double',
+                            onError: 0,
+                            onNull: 0,
+                          },
+                        },
+                        {
+                          $max: [
+                            0,
+                            {
+                              $subtract: [
+                                {
+                                  $switch: {
+                                    branches: [
+                                      {
+                                        case: { $eq: ['$planName', 'Monthly'] },
+                                        then: 350,
+                                      },
+                                      {
+                                        case: { $eq: ['$planName', 'Yearly'] },
+                                        then: 1550,
+                                      },
+                                      {
+                                        case: { $eq: ['$planName', 'Free'] },
+                                        then: 50,
+                                      },
+                                    ],
+                                    default: 50,
+                                  },
+                                },
+                                {
+                                  $convert: {
+                                    input: '$tokens',
+                                    to: 'double',
+                                    onError: 0,
+                                    onNull: 0,
+                                  },
+                                },
+                              ],
+                            },
                           ],
                         },
                       ],

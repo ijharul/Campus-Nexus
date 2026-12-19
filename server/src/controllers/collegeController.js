@@ -71,22 +71,21 @@ export const createCollege = async (req, res, next) => {
       }
 
       normalizedAdminEmail = adminData.email.trim().toLowerCase();
-      const existingUser = await User.findOne({ email: normalizedAdminEmail });
+      const existingUser = await User.findOne({ email: normalizedAdminEmail })
+        .select('_id')
+        .lean();
 
       if (existingUser) {
-        if (existingUser.role === 'superAdmin') {
-          res.status(400);
-          throw new Error(
-            'Cannot demote or assign a Super Admin as a College Admin.'
-          );
-        }
-        preloadedAdmin = existingUser;
-      } else {
-        const passwordCheck = validatePasswordStrength(adminData.password);
-        if (!passwordCheck.valid) {
-          res.status(400);
-          throw new Error(passwordCheck.message);
-        }
+        res.status(400);
+        throw new Error(
+          'An account with this email already exists. Use "Assign Existing User" instead.'
+        );
+      }
+
+      const passwordCheck = validatePasswordStrength(adminData.password);
+      if (!passwordCheck.valid) {
+        res.status(400);
+        throw new Error(passwordCheck.message);
       }
     } else if (adminType === 'assign' && adminData?.userId) {
       if (!mongoose.Types.ObjectId.isValid(adminData.userId)) {
@@ -122,20 +121,16 @@ export const createCollege = async (req, res, next) => {
     // 2. Handle Immediate Admin Assignment with rollback on failure
     try {
       if (adminType === 'create' && adminData) {
-        if (preloadedAdmin) {
-          assignedAdmin = preloadedAdmin;
-        } else {
-          assignedAdmin = await User.create({
-            name: adminData.name.trim(),
-            email: normalizedAdminEmail,
-            password: adminData.password,
-            role: 'collegeAdmin',
-            collegeId: college._id,
-            planName: 'none',
-            planStatus: 'none',
-            paymentStatus: 'none',
-          });
-        }
+        assignedAdmin = await User.create({
+          name: adminData.name.trim(),
+          email: normalizedAdminEmail,
+          password: adminData.password,
+          role: 'collegeAdmin',
+          collegeId: college._id,
+          planName: 'none',
+          planStatus: 'none',
+          paymentStatus: 'none',
+        });
       } else if (adminType === 'assign' && preloadedAdmin) {
         assignedAdmin = preloadedAdmin;
       }

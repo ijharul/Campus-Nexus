@@ -35,10 +35,12 @@ export const protect = async (req, res, next) => {
     }
 
     if (user.isBlocked) {
-      res.status(403);
-      return next(
-        new Error('Your account has been suspended. Please contact your administrator.')
+      const suspendedErr = new Error(
+        'Your account has been suspended. Please contact your administrator.'
       );
+      suspendedErr.errorCode = 'ACCOUNT_SUSPENDED';
+      res.status(403);
+      return next(suspendedErr);
     }
 
     if (

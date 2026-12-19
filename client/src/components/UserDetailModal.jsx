@@ -34,35 +34,66 @@ const InfoTile = ({ icon: Icon, label, value }) => (
   </div>
 );
 
+const getCollegeId = (ref) => {
+  if (!ref) return null;
+  if (typeof ref === 'object') return ref._id ? String(ref._id) : null;
+  return String(ref);
+};
+
 const UserDetailModal = ({ user: u, onClose, onReport }) => {
   const { user: currentUser } = useContext(AuthContext);
   const [reporting, setReporting] = useState(false);
   const [reportReason, setReportReason] = useState('');
   const [showReportForm, setShowReportForm] = useState(false);
 
+  const targetUserId = u?._id || null;
+
+  useEffect(() => {
+    setReportReason('');
+    setShowReportForm(false);
+  }, [targetUserId]);
+
   useEffect(() => {
     if (!u) return;
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !reporting) {
         onClose?.();
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [u, onClose]);
+  }, [u, reporting, onClose]);
 
   if (!u) return null;
 
   const isAdmin =
     currentUser?.role === 'collegeAdmin' || currentUser?.role === 'superAdmin';
-  const isSelf = Boolean(currentUser?._id && u._id && currentUser._id === u._id);
+  const isSelf = Boolean(
+    currentUser?._id && u._id && String(currentUser._id) === String(u._id)
+  );
+  const myCollegeId = getCollegeId(currentUser?.collegeId);
+  const targetCollegeId = getCollegeId(u.collegeId);
+  const canReport = Boolean(
+    !isSelf &&
+      currentUser?.role !== 'superAdmin' &&
+      u.role !== 'superAdmin' &&
+      myCollegeId &&
+      targetCollegeId &&
+      myCollegeId === targetCollegeId
+  );
   const canViewBillingMeta = isAdmin || isSelf;
   const safeResumeUrl = safeHref(u.resume);
   const roleMeta = ROLE_META[u.role] || { label: u.role || 'Member', tone: 'slate' };
   const planLabel = u.planName || u.plan;
+  const showPlanBadge = Boolean(
+    canViewBillingMeta &&
+      typeof planLabel === 'string' &&
+      planLabel.trim() &&
+      planLabel.trim().toLowerCase() !== 'none'
+  );
 
   const handleBackdropClick = (event) => {
-    if (event.target === event.currentTarget) {
+    if (!reporting && event.target === event.currentTarget) {
       onClose?.();
     }
   };
@@ -114,7 +145,7 @@ const UserDetailModal = ({ user: u, onClose, onReport }) => {
             Member Profile
           </h3>
           <div className="flex items-center gap-2">
-            {!isSelf && !showReportForm && (
+            {canReport && !showReportForm && (
               <button
                 type="button"
                 onClick={handleReportClick}
@@ -127,9 +158,10 @@ const UserDetailModal = ({ user: u, onClose, onReport }) => {
             )}
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => !reporting && onClose?.()}
+              disabled={reporting}
               aria-label="Close member profile"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 disabled:pointer-events-none"
             >
               <X className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -139,7 +171,7 @@ const UserDetailModal = ({ user: u, onClose, onReport }) => {
         {/* Body */}
         <div className="p-6 space-y-5">
           {/* Inline Report Form */}
-          {showReportForm && (
+          {canReport && showReportForm && (
             <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-semibold text-rose-700 dark:text-rose-300">
@@ -147,9 +179,10 @@ const UserDetailModal = ({ user: u, onClose, onReport }) => {
                 </p>
                 <button
                   type="button"
-                  onClick={() => setShowReportForm(false)}
+                  onClick={() => !reporting && setShowReportForm(false)}
+                  disabled={reporting}
                   aria-label="Cancel report"
-                  className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 disabled:opacity-50"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -158,6 +191,7 @@ const UserDetailModal = ({ user: u, onClose, onReport }) => {
                 <textarea
                   required
                   rows={3}
+                  disabled={reporting}
                   value={reportReason}
                   onChange={(e) => setReportReason(e.target.value)}
                   placeholder="Describe why you are reporting this member..."
@@ -167,7 +201,7 @@ const UserDetailModal = ({ user: u, onClose, onReport }) => {
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => setShowReportForm(false)}
+                    onClick={() => !reporting && setShowReportForm(false)}
                     disabled={reporting}
                   >
                     Cancel
@@ -209,8 +243,10 @@ const UserDetailModal = ({ user: u, onClose, onReport }) => {
               )}
               <div className="flex flex-wrap items-center gap-1.5 mt-2">
                 <Badge tone={roleMeta.tone}>{roleMeta.label}</Badge>
-                {canViewBillingMeta && planLabel && (
-                  <Badge tone={planLabel === 'Free' ? 'slate' : 'indigo'}>
+                {showPlanBadge && (
+                  <Badge
+                    tone={planLabel.trim().toLowerCase() === 'free' ? 'slate' : 'indigo'}
+                  >
                     {planLabel} Plan
                   </Badge>
                 )}

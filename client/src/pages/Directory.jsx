@@ -29,10 +29,19 @@ import Badge from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
 import { safeHref, getInitials } from '../utils/sanitizeUrl';
 
-const isUserOnline = (onlineUsers, id) => {
-  if (!id || !onlineUsers) return false;
-  const status = onlineUsers[id];
-  return status === true || status === 'online';
+const getCollegeId = (ref) => {
+  if (!ref) return null;
+  if (typeof ref === 'object') return ref._id ? String(ref._id) : null;
+  return String(ref);
+};
+
+const isUserOnline = (onlineUsers, person) => {
+  const id = person?._id ? String(person._id) : null;
+  if (id && onlineUsers && Object.prototype.hasOwnProperty.call(onlineUsers, id)) {
+    const status = onlineUsers[id];
+    return status === true || status === 'online';
+  }
+  return Boolean(person?.isOnline);
 };
 
 /* ── User Card ────────────────────────────────────────────────────────────── */
@@ -52,6 +61,16 @@ const UserCard = ({
   const isAlumni = person.role === 'alumni';
   const isOwnProfile = Boolean(
     currentUser?._id && person._id && String(currentUser._id) === String(person._id)
+  );
+  const myCollegeId = getCollegeId(currentUser?.collegeId);
+  const targetCollegeId = getCollegeId(person.collegeId);
+  const canReport = Boolean(
+    !isOwnProfile &&
+      currentUser?.role !== 'superAdmin' &&
+      person.role !== 'superAdmin' &&
+      myCollegeId &&
+      targetCollegeId &&
+      myCollegeId === targetCollegeId
   );
   const skills = Array.isArray(person.skills) ? person.skills : [];
   const badges = Array.isArray(person.badges) ? person.badges : [];
@@ -215,7 +234,7 @@ const UserCard = ({
           </a>
         )}
 
-        {!isOwnProfile && (
+        {canReport && (
           <button
             type="button"
             onClick={() => onReport(person)}
@@ -575,7 +594,7 @@ const Directory = () => {
               <UserCard
                 key={person._id}
                 person={person}
-                isOnline={isUserOnline(onlineUsers, person._id)}
+                isOnline={isUserOnline(onlineUsers, person)}
                 currentUser={user}
                 busyKey={busyKey}
                 onMentorshipRequest={handleMentorshipRequest}

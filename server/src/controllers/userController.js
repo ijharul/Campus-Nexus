@@ -1,5 +1,14 @@
 import mongoose from 'mongoose';
 import User from '../models/User.js';
+import College from '../models/College.js';
+import PlacementDrive from '../models/PlacementDrive.js';
+import Notification from '../models/Notification.js';
+import ChatRequest from '../models/ChatRequest.js';
+import Mentorship from '../models/Mentorship.js';
+import Referral from '../models/Referral.js';
+import Goal from '../models/Goal.js';
+import CollegeRequest from '../models/CollegeRequest.js';
+import { disconnectUserSockets } from '../services/socketService.js';
 import { createNotify, createBulkNotify } from '../utils/notification.js';
 import {
   escapeRegex,
@@ -29,8 +38,19 @@ const hasSameCollege = (userA, userB) =>
         (userB.collegeId._id || userB.collegeId).toString()
   );
 
+const isPlanExpired = (u) =>
+  u.role !== 'superAdmin' &&
+  u.planStatus === 'active' &&
+  Boolean(u.expiryDate) &&
+  new Date(u.expiryDate).getTime() <= Date.now();
+
 const userPayload = (u) => {
   const isPlatformOwner = u.role === 'superAdmin';
+  const effectivePlanStatus = isPlatformOwner
+    ? 'none'
+    : isPlanExpired(u)
+      ? 'expired'
+      : u.planStatus;
   return {
     _id: u._id,
     name: u.name,
@@ -44,7 +64,7 @@ const userPayload = (u) => {
     aiCallsToday: u.aiCallsToday ?? 0,
     tokens: u.tokens ?? 0,
     planName: isPlatformOwner ? 'none' : u.planName,
-    planStatus: isPlatformOwner ? 'none' : u.planStatus,
+    planStatus: effectivePlanStatus,
     paymentStatus: isPlatformOwner ? 'none' : u.paymentStatus,
     expiryDate: isPlatformOwner ? null : u.expiryDate,
     bio: u.bio || '',
@@ -84,6 +104,13 @@ export const getUserProfile = async (req, res, next) => {
     if (!user) {
       res.status(404);
       throw new Error('User not found');
+    }
+    if (isPlanExpired(user)) {
+      await User.updateOne(
+        { _id: user._id, planStatus: 'active' },
+        { $set: { planStatus: 'expired' } }
+      );
+      user.planStatus = 'expired';
     }
     res.json(userPayload(user));
   } catch (error) {
@@ -315,6 +342,7 @@ export const updateUserProfile = async (req, res, next) => {
       }
     }
 
+    // Validate BOTH files BEFORE uploading either to Cloudinary
     if (resolvedAvatar) {
       if (
         !resolvedAvatar.mimetype.startsWith('image/') ||
@@ -325,6 +353,19 @@ export const updateUserProfile = async (req, res, next) => {
           'Invalid avatar file. Please upload a valid JPEG, PNG, WebP, or GIF image.'
         );
       }
+    }
+
+    if (resolvedResume) {
+      if (
+        resolvedResume.mimetype !== 'application/pdf' ||
+        !validateFileSignature(resolvedResume)
+      ) {
+        res.status(400);
+        throw new Error('Invalid resume file. Please upload a valid PDF.');
+      }
+    }
+
+    if (resolvedAvatar) {
       const result = await uploadToCloudinary(resolvedAvatar.buffer, {
         resource_type: 'image',
         folder: 'campus-nexus/avatars',
@@ -337,18 +378,20 @@ export const updateUserProfile = async (req, res, next) => {
     }
 
     if (resolvedResume) {
-      if (
-        resolvedResume.mimetype !== 'application/pdf' ||
-        !validateFileSignature(resolvedResume)
-      ) {
-        res.status(400);
-        throw new Error('Invalid resume file. Please upload a valid PDF.');
-      }
       const result = await uploadToCloudinary(resolvedResume.buffer, {
         resource_type: 'auto',
         folder: 'campus-nexus/resumes',
       });
       user.resume = result.secure_url;
+    }
+
+    // Never persist empty/blank username onto the sparse unique index
+    if (
+      user.username === '' ||
+      user.username === null ||
+      (typeof user.username === 'string' && !user.username.trim())
+    ) {
+      user.username = undefined;
     }
 
     await user.save();
@@ -384,6 +427,17 @@ export const getUsers = async (req, res, next) => {
         return res.json([]);
       }
       query.collegeId = req.user.collegeId;
+    } else if (req.user.role !== 'superAdmin') {
+      // Hide private profiles (isPublic: false) from other colleges in global directory
+      query.$and = [
+        ...(query.$and || []),
+        {
+          $or: [
+            { isPublic: { $ne: false } },
+            ...(req.user.collegeId ? [{ collegeId: req.user.collegeId }] : []),
+          ],
+        },
+      ];
     }
 
     if (rawCompany) {
@@ -478,7 +532,12 @@ export const approveAlumni = async (req, res, next) => {
       throw new Error('Invalid user ID.');
     }
 
-    const approved = Boolean(req.body.approved);
+    if (typeof req.body?.approved !== 'boolean') {
+      res.status(400);
+      throw new Error('approved must be a boolean value.');
+    }
+
+    const approved = req.body.approved;
     const user = await User.findById(req.params.id);
     if (!user) {
       res.status(404);
@@ -565,24 +624,55 @@ export const getUserById = async (req, res, next) => {
         throw new Error('This profile is private.');
       }
 
-      // Remove internal/moderation field; omit email & resume for cross-college views
-      const { isBlocked: _blocked, email, resume, ...rest } = target;
-      return res.json(sameCollege ? { ...rest, email, resume } : rest);
+      if (sameCollege) {
+        const { isBlocked: _blocked, ...sameCollegeProfile } = target;
+        return res.json(sameCollegeProfile);
+      }
+
+      // Omit sensitive / internal fields on cross-college views
+      const {
+        isBlocked: _blocked,
+        email: _email,
+        resume: _resume,
+        cgpa: _cgpa,
+        careerGoal: _careerGoal,
+        isOnline: _isOnline,
+        lastSeen: _lastSeen,
+        ...crossCollegeProfile
+      } = target;
+      return res.json(crossCollegeProfile);
     }
 
-    // collegeAdmin cannot view superAdmin or non-public users from other colleges
+    // collegeAdmin cannot view other admins, cross-college blocked users, or non-public cross-college users
     if (callerRole === 'collegeAdmin' && !isSelf) {
-      if (target.role === 'superAdmin') {
+      if (['superAdmin', 'collegeAdmin'].includes(target.role)) {
         res.status(403);
         throw new Error('Unauthorized to view this account.');
       }
       const sameCollege = hasSameCollege(req.user, target);
+      if (!sameCollege && target.isBlocked) {
+        res.status(404);
+        throw new Error('User not found.');
+      }
       if (!sameCollege && target.isPublic === false) {
         res.status(403);
         throw new Error('You can only view users from your own college.');
       }
-      const { isBlocked: _blocked, email, resume, ...rest } = target;
-      return res.json(sameCollege ? { ...rest, email, resume } : rest);
+      if (sameCollege) {
+        const { isBlocked: _blocked, ...sameCollegeProfile } = target;
+        return res.json(sameCollegeProfile);
+      }
+      const {
+        isBlocked: _blocked,
+        email: _email,
+        resume: _resume,
+        cgpa: _cgpa,
+        careerGoal: _careerGoal,
+        isOnline: _isOnline,
+        lastSeen: _lastSeen,
+        ...crossCollegeProfile
+      } = target;
+      return res.json(crossCollegeProfile);
     }
 
     const { isBlocked: _blocked, ...safeProfile } = target;
@@ -670,7 +760,21 @@ export const toggleBlockUser = async (req, res, next) => {
     }
 
     user.isBlocked = !user.isBlocked;
+    if (user.isBlocked) {
+      user.isOnline = false;
+    }
     await user.save();
+
+    if (user.isBlocked) {
+      try {
+        await disconnectUserSockets(user._id);
+      } catch (socketErr) {
+        console.error(
+          'Failed to disconnect blocked user sockets:',
+          socketErr.message
+        );
+      }
+    }
 
     res.json({
       message: `User ${user.isBlocked ? 'blocked' : 'unblocked'} successfully.`,
@@ -718,7 +822,49 @@ export const deleteUser = async (req, res, next) => {
       }
     }
 
+    try {
+      await disconnectUserSockets(user._id);
+    } catch (socketErr) {
+      console.error(
+        'Failed to disconnect deleted user sockets:',
+        socketErr.message
+      );
+    }
+
     await User.findByIdAndDelete(user._id);
+
+    await Promise.all([
+      College.updateMany({ adminId: user._id }, { $set: { adminId: null } }),
+      PlacementDrive.updateMany(
+        {
+          $or: [
+            { 'applications.studentId': user._id },
+            { studentsAssigned: user._id },
+          ],
+        },
+        {
+          $pull: {
+            applications: { studentId: user._id },
+            studentsAssigned: user._id,
+          },
+        }
+      ),
+      Notification.deleteMany({
+        $or: [{ recipient: user._id }, { sender: user._id }],
+      }),
+      ChatRequest.deleteMany({
+        $or: [{ sender: user._id }, { receiver: user._id }],
+      }),
+      Mentorship.deleteMany({
+        $or: [{ student: user._id }, { mentor: user._id }],
+      }),
+      Referral.deleteMany({
+        $or: [{ student: user._id }, { alumni: user._id }],
+      }),
+      Goal.deleteMany({ studentId: user._id }),
+      CollegeRequest.deleteMany({ requester: user._id, status: 'pending' }),
+    ]);
+
     res.json({ message: 'User removed from platform successfully.' });
   } catch (error) {
     next(error);
@@ -736,6 +882,15 @@ export const requestVerification = async (req, res, next) => {
     if (!user) {
       res.status(404);
       throw new Error('User not found.');
+    }
+
+    if (user.verificationStatus === 'verified') {
+      res.status(400);
+      throw new Error('Your account is already verified.');
+    }
+    if (user.verificationStatus === 'pending') {
+      res.status(409);
+      throw new Error('A verification request is already pending review.');
     }
 
     if (!user.collegeId && !user.pendingCollege) {
@@ -972,50 +1127,82 @@ export const rateMentor = async (req, res, next) => {
       _id: req.params.id,
       role: 'alumni',
       isBlocked: { $ne: true },
-    });
+    })
+      .select('_id')
+      .lean();
 
     if (!alumni) {
       res.status(404);
       throw new Error('Alumni mentor not found.');
     }
 
-    // Upsert student's rating so a student cannot inflate counts with duplicate ratings
-    const existingRatingIndex = alumni.ratings.findIndex(
-      (r) => r.studentId && r.studentId.toString() === req.user._id.toString()
-    );
+    const hasMentorship = await Mentorship.exists({
+      student: req.user._id,
+      mentor: alumni._id,
+      status: { $in: ['accepted', 'completed'] },
+    });
 
-    if (existingRatingIndex >= 0) {
-      alumni.ratings[existingRatingIndex].rating = numericRating;
-      alumni.ratings[existingRatingIndex].feedback = cleanFeedback;
-      alumni.ratings[existingRatingIndex].createdAt = new Date();
-    } else {
-      alumni.ratings.push({
-        studentId: req.user._id,
-        rating: numericRating,
-        feedback: cleanFeedback,
-      });
+    if (!hasMentorship) {
+      res.status(403);
+      throw new Error(
+        'You can only rate an alumni mentor after an accepted mentorship.'
+      );
     }
 
-    // Upsert or remove testimonial accordingly
-    const existingTestimonialIndex = alumni.testimonials.findIndex(
-      (t) => t.studentId && t.studentId.toString() === req.user._id.toString()
-    );
+    // Atomically upsert student's rating and testimonial in a single pipeline update
+    // to prevent VersionError and duplicate ratings under concurrent requests
+    const studentObjectId = new mongoose.Types.ObjectId(req.user._id);
+    const now = new Date();
+    const newRatingEntry = {
+      _id: new mongoose.Types.ObjectId(),
+      studentId: studentObjectId,
+      rating: numericRating,
+      feedback: { $literal: cleanFeedback },
+      createdAt: now,
+    };
 
-    if (numericRating >= 4 && cleanFeedback) {
-      if (existingTestimonialIndex >= 0) {
-        alumni.testimonials[existingTestimonialIndex].text = cleanFeedback;
-        alumni.testimonials[existingTestimonialIndex].createdAt = new Date();
-      } else {
-        alumni.testimonials.push({
-          studentId: req.user._id,
-          text: cleanFeedback,
-        });
-      }
-    } else if (existingTestimonialIndex >= 0) {
-      alumni.testimonials.splice(existingTestimonialIndex, 1);
-    }
+    const filteredRatings = {
+      $filter: {
+        input: { $ifNull: ['$ratings', []] },
+        as: 'r',
+        cond: { $ne: ['$$r.studentId', studentObjectId] },
+      },
+    };
 
-    await alumni.save();
+    const filteredTestimonials = {
+      $filter: {
+        input: { $ifNull: ['$testimonials', []] },
+        as: 't',
+        cond: { $ne: ['$$t.studentId', studentObjectId] },
+      },
+    };
+
+    const nextTestimonials =
+      numericRating >= 4 && cleanFeedback
+        ? {
+            $concatArrays: [
+              filteredTestimonials,
+              [
+                {
+                  _id: new mongoose.Types.ObjectId(),
+                  studentId: studentObjectId,
+                  text: { $literal: cleanFeedback },
+                  createdAt: now,
+                },
+              ],
+            ],
+          }
+        : filteredTestimonials;
+
+    await User.updateOne({ _id: alumni._id }, [
+      {
+        $set: {
+          ratings: { $concatArrays: [filteredRatings, [newRatingEntry]] },
+          testimonials: nextTestimonials,
+        },
+      },
+    ]);
+
     res.json({
       message: 'Feedback saved! Thank you for rating your mentor.',
     });

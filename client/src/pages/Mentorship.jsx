@@ -56,7 +56,8 @@ const MemberAvatar = ({ person, size = 'md' }) => {
 const Mentorship = () => {
   const { user } = useContext(AuthContext);
   const userId = user?._id || null;
-  const isStudent = user?.role === 'student';
+  const userRole = user?.role || null;
+  const isStudent = userRole === 'student';
 
   const [requests, setRequests] = useState([]);
   const [recommendedMentors, setRecommendedMentors] = useState([]);
@@ -64,18 +65,18 @@ const Mentorship = () => {
   const [loadingMentors, setLoadingMentors] = useState(false);
   const [error, setError] = useState(null);
   const [sendingMentorId, setSendingMentorId] = useState(null);
-  const [updatingRequestId, setUpdatingRequestId] = useState(null);
+  const [busyActions, setBusyActions] = useState({});
 
   const fetchRequests = useCallback(
     async (signal) => {
-      if (!user || !userId) {
+      if (!userId || !userRole) {
         setLoading(false);
         return;
       }
       setError(null);
       try {
         const endpoint =
-          user.role === 'student'
+          userRole === 'student'
             ? '/mentorship/my-requests'
             : '/mentorship/mentor-requests';
         const { data } = await api.get(endpoint, { signal });
@@ -89,12 +90,12 @@ const Mentorship = () => {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [user, userId]
+    [userId, userRole]
   );
 
   const fetchRecommendedMentors = useCallback(
     async (signal) => {
-      if (!user || user.role !== 'student') {
+      if (!userId || userRole !== 'student') {
         setLoadingMentors(false);
         return;
       }
@@ -110,22 +111,22 @@ const Mentorship = () => {
         if (!signal?.aborted) setLoadingMentors(false);
       }
     },
-    [user]
+    [userId, userRole]
   );
 
   useEffect(() => {
-    if (!user || !userId) {
+    if (!userId || !userRole) {
       setLoading(false);
       return;
     }
     const controller = new AbortController();
     setLoading(true);
     fetchRequests(controller.signal);
-    if (user.role === 'student') {
+    if (userRole === 'student') {
       fetchRecommendedMentors(controller.signal);
     }
     return () => controller.abort();
-  }, [user, userId, fetchRequests, fetchRecommendedMentors]);
+  }, [userId, userRole, fetchRequests, fetchRecommendedMentors]);
 
   const handleRetry = () => {
     setLoading(true);
@@ -134,8 +135,8 @@ const Mentorship = () => {
   };
 
   const updateStatus = async (id, status) => {
-    if (updatingRequestId === id) return;
-    setUpdatingRequestId(id);
+    if (busyActions[id]) return;
+    setBusyActions((prev) => ({ ...prev, [id]: status }));
     try {
       await api.put(`/mentorship/${encodeURIComponent(id)}`, { status });
       toast.success(`Request marked as ${status}.`);
@@ -143,7 +144,11 @@ const Mentorship = () => {
     } catch (err) {
       toast.error(err.response?.data?.message || 'Unable to update request status.');
     } finally {
-      setUpdatingRequestId(null);
+      setBusyActions((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     }
   };
 
@@ -333,7 +338,7 @@ const Mentorship = () => {
           <Badge tone="indigo">{requests.length}</Badge>
         </div>
 
-        {requests.length === 0 ? (
+        {!error && requests.length === 0 ? (
           <EmptyState
             icon={MessageSquare}
             title={isStudent ? 'No mentorship requests yet' : 'No incoming requests'}
@@ -343,13 +348,14 @@ const Mentorship = () => {
                 : 'When students reach out for mentorship, their requests will appear here.'
             }
           />
-        ) : (
+        ) : requests.length > 0 ? (
           <div className="space-y-3">
             {requests.map((req) => {
               const targetUser = isStudent ? req.mentor : req.student;
               if (!targetUser) return null;
 
-              const isBusy = updatingRequestId === req._id;
+              const busyAction = busyActions[req._id] || null;
+              const isBusy = Boolean(busyAction);
               const skills = Array.isArray(targetUser.skills) ? targetUser.skills : [];
               const subtitle = [
                 targetUser.branch || targetUser.company || (isStudent ? 'Alumni' : 'Student'),
@@ -411,11 +417,13 @@ const Mentorship = () => {
                       <Button
                         size="sm"
                         variant="secondary"
-                        loading={isBusy}
+                        loading={busyAction === 'completed'}
                         disabled={isBusy}
                         onClick={() => updateStatus(req._id, 'completed')}
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        {busyAction !== 'completed' && (
+                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
                         Mark Completed
                       </Button>
                     )}
@@ -425,22 +433,27 @@ const Mentorship = () => {
                         <Button
                           size="sm"
                           variant="primary"
-                          loading={isBusy}
+                          loading={busyAction === 'accepted'}
                           disabled={isBusy}
                           onClick={() => updateStatus(req._id, 'accepted')}
                           aria-label={`Accept mentorship request from ${targetUser.name || 'student'}`}
                         >
-                          <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                          {busyAction !== 'accepted' && (
+                            <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
                           Accept
                         </Button>
                         <Button
                           size="sm"
                           variant="secondary"
+                          loading={busyAction === 'rejected'}
                           disabled={isBusy}
                           onClick={() => updateStatus(req._id, 'rejected')}
                           aria-label={`Decline mentorship request from ${targetUser.name || 'student'}`}
                         >
-                          <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          {busyAction !== 'rejected' && (
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
                           Decline
                         </Button>
                       </>
@@ -450,7 +463,7 @@ const Mentorship = () => {
               );
             })}
           </div>
-        )}
+        ) : null}
       </section>
     </div>
   );

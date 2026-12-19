@@ -58,17 +58,23 @@ export const getWeeklyActivity = async (req, res, next) => {
       if (log.action === 'chat_message') {
         summary.chats += 1;
         bucket.chats += 1;
+        bucket.total += 1;
       } else if (
         log.action === 'referral_request' ||
+        log.action === 'referral_update' ||
         log.action === 'application'
       ) {
         summary.applications += 1;
         bucket.applications += 1;
-      } else if (log.action === 'mentorship_request') {
+        bucket.total += 1;
+      } else if (
+        log.action === 'mentorship_request' ||
+        log.action === 'mentorship_update'
+      ) {
         summary.mentorships += 1;
         bucket.mentorships += 1;
+        bucket.total += 1;
       }
-      bucket.total += 1;
     }
 
     res.json({

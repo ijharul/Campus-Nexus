@@ -132,7 +132,7 @@ export const createNotice = async (req, res, next) => {
 
     res.status(201).json(notice);
 
-    // Notify all active users in the target college (Background bulk insert + room broadcast)
+    // Notify all active users in the target college (Background bulk insert + per-recipient emit)
     (async () => {
       try {
         const usersToNotify = await User.find({
@@ -167,11 +167,7 @@ export const createNotice = async (req, res, next) => {
           createdAt: new Date(),
         };
 
-        await createBulkNotify(
-          notifications,
-          `${targetCollegeId.toString()}_general`,
-          broadcastPayload
-        );
+        await createBulkNotify(notifications, null, broadcastPayload);
       } catch (err) {
         console.error('Mass notification failed:', err.message);
       }

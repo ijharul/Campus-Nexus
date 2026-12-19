@@ -82,9 +82,12 @@ export const sendReferralRequest = async (req, res, next) => {
     // Validate resume attachment or link before DB lookups / cloud upload
     let resumeUrl = '';
     if (req.file) {
-      if (!validateFileSignature(req.file)) {
+      if (
+        req.file.mimetype !== 'application/pdf' ||
+        !validateFileSignature(req.file)
+      ) {
         res.status(400);
-        throw new Error('Invalid or unsupported resume file content.');
+        throw new Error('Invalid resume file. Please upload a valid PDF.');
       }
     } else if (typeof resume === 'string' && resume.trim()) {
       const trimmedResume = resume.trim();
@@ -220,7 +223,7 @@ export const getStudentRequests = async (req, res, next) => {
 export const getAlumniRequests = async (req, res, next) => {
   try {
     const requests = await Referral.find({ alumni: req.user._id })
-      .populate('student', 'name profilePicture bio batch skills resume')
+      .populate('student', 'name profilePicture bio batch branch year role skills resume')
       .sort({ createdAt: -1 })
       .limit(100)
       .lean();

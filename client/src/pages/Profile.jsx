@@ -9,10 +9,12 @@ import {
   Loader2,
   UserX,
   ArrowLeft,
+  RefreshCw,
 } from 'lucide-react';
 import api from '../services/api';
 import { AuthContext } from '../contexts/AuthContext';
 import { safeHref } from '../utils/sanitizeUrl';
+import { getRoleHome } from '../components/ProtectedRoute';
 import ReportModal from '../components/ReportModal';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
@@ -54,6 +56,7 @@ const Profile = () => {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [isReporting, setIsReporting] = useState(false);
   const [isOwnProfile, setIsOwnProfile] = useState(() => !userId || userId === user?._id);
@@ -137,7 +140,7 @@ const Profile = () => {
     return () => {
       active = false;
     };
-  }, [userId, user?._id]);
+  }, [userId, user?._id, retryKey]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -338,26 +341,34 @@ const Profile = () => {
       }))
       .filter((exp) => exp.role || exp.company || exp.duration || exp.description);
 
+    const resolvedCompany =
+      user?.role === 'student' && formData.currentRole !== 'intern'
+        ? ''
+        : formData.company.trim();
+
     const updateData = new FormData();
     updateData.append('name', trimmedName);
     updateData.append('bio', formData.bio.trim());
-    updateData.append('company', formData.company.trim());
+    updateData.append('company', resolvedCompany);
     updateData.append('currentRole', formData.currentRole);
     updateData.append('skills', formData.skills);
     updateData.append('branch', formData.branch.trim());
     updateData.append('careerGoal', formData.careerGoal.trim());
     updateData.append('isPublic', String(Boolean(formData.isPublic)));
 
-    if (formData.batch !== '') {
-      updateData.append('batch', String(Number(formData.batch)));
-    }
+    updateData.append(
+      'batch',
+      formData.batch !== '' ? String(Number(formData.batch)) : ''
+    );
     if (user?.role === 'student') {
-      if (formData.year !== '') {
-        updateData.append('year', String(Number(formData.year)));
-      }
-      if (formData.cgpa !== '') {
-        updateData.append('cgpa', String(Number(formData.cgpa)));
-      }
+      updateData.append(
+        'year',
+        formData.year !== '' ? String(Number(formData.year)) : ''
+      );
+      updateData.append(
+        'cgpa',
+        formData.cgpa !== '' ? String(Number(formData.cgpa)) : ''
+      );
     }
 
     // Simultaneous avatar + resume uploads using dedicated field names
@@ -381,6 +392,10 @@ const Profile = () => {
 
       setFormData((prev) => ({
         ...prev,
+        company: data.company || '',
+        batch: data.batch !== undefined && data.batch !== null ? String(data.batch) : '',
+        year: data.year !== undefined && data.year !== null ? String(data.year) : '',
+        cgpa: data.cgpa !== undefined && data.cgpa !== null ? String(data.cgpa) : '',
         experience: Array.isArray(data.experience) ? data.experience : normalizedExperience,
         projects: Array.isArray(data.projects)
           ? data.projects.map((p) => ({
@@ -415,6 +430,11 @@ const Profile = () => {
     );
   }
 
+  const fallbackPath =
+    user?.role === 'superAdmin' ? getRoleHome(user.role) : '/directory';
+  const fallbackLabel =
+    user?.role === 'superAdmin' ? 'Back to Dashboard' : 'Back to Directory';
+
   if (loadError || !profile) {
     return (
       <div className="max-w-2xl mx-auto py-12">
@@ -423,10 +443,20 @@ const Profile = () => {
           title="Profile unavailable"
           description={loadError || 'We could not find the requested member profile.'}
           action={
-            <Link to="/directory" className="btn-secondary">
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              Back to Directory
-            </Link>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => setRetryKey((prev) => prev + 1)}
+              >
+                <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                Retry
+              </Button>
+              <Link to={fallbackPath} className="btn-secondary">
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                {fallbackLabel}
+              </Link>
+            </div>
           }
         />
       </div>
@@ -449,9 +479,9 @@ const Profile = () => {
         }
         actions={
           !isOwnProfile && (
-            <Link to="/directory" className="btn-secondary">
+            <Link to={fallbackPath} className="btn-secondary">
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              Directory
+              {user?.role === 'superAdmin' ? 'Dashboard' : 'Directory'}
             </Link>
           )
         }
@@ -590,12 +620,14 @@ const Profile = () => {
                         id="profile-intern-toggle"
                         type="checkbox"
                         checked={formData.currentRole === 'intern'}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const isIntern = e.target.checked;
                           setFormData((prev) => ({
                             ...prev,
-                            currentRole: e.target.checked ? 'intern' : 'student',
-                          }))
-                        }
+                            currentRole: isIntern ? 'intern' : 'student',
+                            company: isIntern ? prev.company : '',
+                          }));
+                        }}
                         className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 cursor-pointer accent-indigo-600 shrink-0"
                       />
                     </div>

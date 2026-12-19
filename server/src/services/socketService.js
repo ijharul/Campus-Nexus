@@ -28,7 +28,7 @@ export const initSocket = (server) => {
         if (isOriginAllowed(origin)) {
           return callback(null, true);
         }
-        return callback(new Error('Not allowed by CORS'), false);
+        return callback(null, false);
       },
       methods: ['GET', 'POST'],
       credentials: true,
@@ -80,9 +80,10 @@ export const initSocket = (server) => {
     }
   });
 
-  io.on('connection', async (socket) => {
+  io.on('connection', (socket) => {
     const userId = socket.user._id.toString();
     const collegeId = extractCollegeId(socket.user.collegeId);
+    const presenceRoom = collegeId ? `college:${collegeId}` : null;
 
     // Multi-tab safe presence tracking
     let sockets = userSocketMap.get(userId);
@@ -99,6 +100,7 @@ export const initSocket = (server) => {
     socket.join('global_community');
 
     if (collegeId) {
+      socket.join(presenceRoom);
       socket.join(`${collegeId}_general`);
       if (['alumni', 'collegeAdmin'].includes(socket.user.role)) {
         socket.join(`${collegeId}_alumni`);
@@ -108,21 +110,7 @@ export const initSocket = (server) => {
       }
     }
 
-    if (wasOffline) {
-      try {
-        await User.findByIdAndUpdate(userId, { isOnline: true });
-      } catch (err) {
-        console.error('Failed to mark user online:', err.message);
-      }
-
-      if (collegeId) {
-        io.to(`${collegeId}_general`).emit('onlineStatus', {
-          userId,
-          status: true,
-        });
-      }
-    }
-
+    // Register ALL event listeners synchronously before any async work
     // Join Room (strictly validated against user role & college)
     socket.on('joinRoom', (roomId) => {
       if (!isAuthorizedForGroupRoom(socket.user, roomId)) {
@@ -134,17 +122,35 @@ export const initSocket = (server) => {
       socket.join(roomId.trim());
     });
 
-    // Leave Room (cannot leave personal notification room)
+    // Leave Room (cannot leave personal notification room or college presence room)
     socket.on('leaveRoom', (roomId) => {
       if (typeof roomId !== 'string') return;
       const trimmedRoom = roomId.trim();
-      if (!trimmedRoom || trimmedRoom === userId) return;
+      if (
+        !trimmedRoom ||
+        trimmedRoom === userId ||
+        (presenceRoom && trimmedRoom === presenceRoom)
+      ) {
+        return;
+      }
       socket.leave(trimmedRoom);
     });
 
     // Send Message (Group or Authorized 1-to-1 DM)
     socket.on('sendMessage', async (data) => {
       try {
+        const senderActive = await User.exists({
+          _id: userId,
+          isBlocked: { $ne: true },
+        });
+        if (!senderActive) {
+          socket.emit('socketError', {
+            message: 'Your account is not permitted to send messages.',
+          });
+          socket.disconnect(true);
+          return;
+        }
+
         if (!data || typeof data !== 'object') {
           socket.emit('socketError', { message: 'Invalid message payload' });
           return;
@@ -294,34 +300,99 @@ export const initSocket = (server) => {
 
     socket.on('disconnect', async () => {
       const activeSockets = userSocketMap.get(userId);
-      if (activeSockets) {
-        activeSockets.delete(socket.id);
-      }
+      if (!activeSockets) return;
+      activeSockets.delete(socket.id);
 
-      if (!activeSockets || activeSockets.size === 0) {
+      if (activeSockets.size === 0) {
         userSocketMap.delete(userId);
         userCollegeMap.delete(userId);
+
+        if (presenceRoom) {
+          io.to(presenceRoom).emit('onlineStatus', {
+            userId,
+            status: false,
+          });
+        }
 
         try {
           await User.findByIdAndUpdate(userId, {
             isOnline: false,
             lastSeen: new Date(),
           });
+          if (userSocketMap.has(userId)) {
+            await User.findByIdAndUpdate(userId, { isOnline: true });
+          }
         } catch (err) {
           console.error('Failed to mark user offline:', err.message);
         }
-
-        if (collegeId) {
-          io.to(`${collegeId}_general`).emit('onlineStatus', {
-            userId,
-            status: false,
-          });
-        }
       }
     });
+
+    // Immediately inform the newly connected client who is online in their college
+    socket.emit('onlineUsers', getOnlineUserIdsForCollege(collegeId));
+
+    if (wasOffline) {
+      if (presenceRoom) {
+        io.to(presenceRoom).emit('onlineStatus', {
+          userId,
+          status: true,
+        });
+      }
+
+      User.findByIdAndUpdate(userId, { isOnline: true })
+        .then(() => {
+          if (!userSocketMap.has(userId)) {
+            return User.findByIdAndUpdate(userId, {
+              isOnline: false,
+              lastSeen: new Date(),
+            });
+          }
+          return null;
+        })
+        .catch((err) => {
+          console.error('Failed to mark user online:', err.message);
+        });
+    }
   });
 
   return io;
+};
+
+export const disconnectUserSockets = async (userId) => {
+  if (!userId) return;
+  const idStr = userId.toString();
+  const existingSockets = userSocketMap.get(idStr);
+  const wasOnline = Boolean(existingSockets && existingSockets.size > 0);
+  const collegeId = userCollegeMap.get(idStr) || null;
+
+  userSocketMap.delete(idStr);
+  userCollegeMap.delete(idStr);
+
+  if (io) {
+    try {
+      io.in(idStr).disconnectSockets(true);
+    } catch (err) {
+      console.error('Failed to disconnect user sockets:', err.message);
+    }
+
+    if (wasOnline && collegeId) {
+      io.to(`college:${collegeId}`).emit('onlineStatus', {
+        userId: idStr,
+        status: false,
+      });
+    }
+  }
+
+  if (wasOnline) {
+    try {
+      await User.findByIdAndUpdate(idStr, {
+        isOnline: false,
+        lastSeen: new Date(),
+      });
+    } catch (err) {
+      console.error('Failed to mark disconnected user offline:', err.message);
+    }
+  }
 };
 
 export const getOnlineUserIdsForCollege = (collegeId) => {

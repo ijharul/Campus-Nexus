@@ -82,7 +82,7 @@ const QUICK_ACTIONS = [
 
 const CAREER_TOOLS = [
   {
-    to: '/ai',
+    to: '/ai?tab=resume',
     icon: FileText,
     title: 'Resume Review',
     description: 'Identify strengths, weaknesses, and concrete resume edits.',
@@ -90,7 +90,7 @@ const CAREER_TOOLS = [
     tone: 'indigo',
   },
   {
-    to: '/ai',
+    to: '/ai?tab=roadmap',
     icon: Map,
     title: 'Career Roadmap',
     description: 'Generate a step-by-step learning plan for your target role.',
@@ -98,7 +98,7 @@ const CAREER_TOOLS = [
     tone: 'sky',
   },
   {
-    to: '/ai',
+    to: '/ai?tab=skills',
     icon: Target,
     title: 'Skills Gap',
     description: 'Compare your current skills against a target position.',

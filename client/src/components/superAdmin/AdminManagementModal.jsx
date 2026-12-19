@@ -2,8 +2,10 @@ import { useEffect, useId, useState } from 'react';
 import toast from 'react-hot-toast';
 import { UserCog, X, User, Mail, Lock, ShieldCheck, AlertCircle } from 'lucide-react';
 import api from '../../services/api';
+import { evaluatePassword } from '../../utils/passwordPolicy';
 import Button from '../ui/Button';
 import Input from '../ui/Input';
+import PasswordStrengthMeter from '../ui/PasswordStrengthMeter';
 
 const INITIAL_ADMIN_FORM = {
   name: '',
@@ -16,6 +18,13 @@ const AdminManagementModal = ({ college, onClose, onRefresh }) => {
   const [form, setForm] = useState(INITIAL_ADMIN_FORM);
   const [loading, setLoading] = useState(false);
   const [formError, setFormError] = useState('');
+
+  const collegeId = college?._id || null;
+
+  useEffect(() => {
+    setForm(INITIAL_ADMIN_FORM);
+    setFormError('');
+  }, [collegeId]);
 
   useEffect(() => {
     const handleKeyDown = (event) => {
@@ -55,8 +64,12 @@ const AdminManagementModal = ({ college, onClose, onRefresh }) => {
       setFormError('Administrator email address is required.');
       return;
     }
-    if (form.password.length < 8) {
-      setFormError('Temporary password must be at least 8 characters long.');
+    const passwordCheck = evaluatePassword(form.password);
+    if (!passwordCheck.isValid) {
+      setFormError(
+        passwordCheck.message ||
+          'Password must be 8–128 characters with uppercase, lowercase, number, and symbol.'
+      );
       return;
     }
 
@@ -80,7 +93,8 @@ const AdminManagementModal = ({ college, onClose, onRefresh }) => {
     }
   };
 
-  const passwordTooShort = form.password.length > 0 && form.password.length < 8;
+  const passwordEval = evaluatePassword(form.password);
+  const showPasswordError = form.password.length > 0 && !passwordEval.isValid;
 
   return (
     <div
@@ -199,14 +213,12 @@ const AdminManagementModal = ({ college, onClose, onRefresh }) => {
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, password: e.target.value }))
                 }
-                placeholder="Enter at least 8 characters"
-                hint="Minimum 8 characters"
-                error={
-                  passwordTooShort
-                    ? 'Temporary password must be at least 8 characters.'
-                    : undefined
-                }
+                placeholder="Create a strong temporary password"
+                hint="8–128 chars: uppercase, lowercase, number & symbol"
+                error={showPasswordError ? passwordEval.message : undefined}
               />
+
+              <PasswordStrengthMeter password={form.password} />
             </div>
           </div>
 

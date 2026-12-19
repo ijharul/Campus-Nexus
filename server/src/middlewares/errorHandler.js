@@ -76,6 +76,12 @@ const errorHandler = (err, req, res, next) => {
   if (typeof err.remainingTokens === 'number') {
     responsePayload.remainingTokens = err.remainingTokens;
   }
+  if (typeof err.retryAfterSeconds === 'number') {
+    responsePayload.retryAfterSeconds = err.retryAfterSeconds;
+  }
+  if (err.lockedUntil) {
+    responsePayload.lockedUntil = err.lockedUntil;
+  }
   if (process.env.NODE_ENV !== 'production') {
     responsePayload.stack = err.stack;
   }

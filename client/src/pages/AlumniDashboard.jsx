@@ -26,7 +26,33 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../co
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
-import { getInitials, formatINR } from '../utils/sanitizeUrl';
+import { getInitials, formatINR, safeHref } from '../utils/sanitizeUrl';
+
+const isCampaignExpired = (endDate) => {
+  if (!endDate) return false;
+  if (typeof endDate === 'string') {
+    const trimmed = endDate.trim();
+    const dateOnlyMatch = trimmed.match(
+      /^(\d{4})-(\d{2})-(\d{2})(?:$|T00:00:00(?:\.000)?Z$)/
+    );
+    if (dateOnlyMatch) {
+      const [, year, month, day] = dateOnlyMatch;
+      const endOfDay = new Date(
+        Number(year),
+        Number(month) - 1,
+        Number(day),
+        23,
+        59,
+        59,
+        999
+      );
+      return Date.now() > endOfDay.getTime();
+    }
+  }
+  const parsed = new Date(endDate);
+  if (Number.isNaN(parsed.getTime())) return false;
+  return Date.now() > parsed.getTime();
+};
 
 const ACTION_TONES = {
   indigo: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border-indigo-100 dark:border-indigo-900/60',
@@ -199,7 +225,9 @@ const AlumniDashboard = () => {
 
       if (campRes.status === 'fulfilled') {
         const campaigns = Array.isArray(campRes.value?.data) ? campRes.value.data : [];
-        setLiveCampaign(campaigns.find((c) => c?.isActive) || null);
+        setLiveCampaign(
+          campaigns.find((c) => c?.isActive && !isCampaignExpired(c.endDate)) || null
+        );
       } else {
         setLiveCampaign(null);
         errors.push('active campaign');
@@ -438,15 +466,16 @@ const AlumniDashboard = () => {
               <div className="space-y-3 flex-1">
                 {pendingRequests.slice(0, 3).map((req) => {
                   const studentName = req?.student?.name || 'Student';
+                  const studentAvatar = safeHref(req?.student?.profilePicture);
                   return (
                     <div
                       key={req._id}
                       className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        {req?.student?.profilePicture ? (
+                        {studentAvatar ? (
                           <img
-                            src={req.student.profilePicture}
+                            src={studentAvatar}
                             alt={studentName}
                             className="w-10 h-10 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                           />
@@ -539,7 +568,7 @@ const AlumniDashboard = () => {
 
                 <div className="flex items-center justify-between gap-3">
                   <Link
-                    to={`/alumni/donations?campaignId=${liveCampaign._id}`}
+                    to={`/alumni/donations?campaignId=${encodeURIComponent(liveCampaign._id)}`}
                     className="btn-primary w-full sm:w-auto"
                   >
                     <HeartHandshake className="w-4 h-4" aria-hidden="true" />
@@ -604,6 +633,7 @@ const AlumniDashboard = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {suggestions.slice(0, 6).map((student) => {
                 const studentName = student?.name || 'Student';
+                const studentAvatar = safeHref(student?.profilePicture);
                 const academicMeta = [
                   student?.branch?.trim(),
                   student?.year ? `Year ${student.year}` : null,
@@ -619,9 +649,9 @@ const AlumniDashboard = () => {
                   >
                     <div>
                       <div className="flex items-center gap-3">
-                        {student?.profilePicture ? (
+                        {studentAvatar ? (
                           <img
-                            src={student.profilePicture}
+                            src={studentAvatar}
                             alt={studentName}
                             className="w-11 h-11 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                           />
@@ -644,8 +674,8 @@ const AlumniDashboard = () => {
 
                       {skills.length > 0 && (
                         <div className="mt-3.5 flex flex-wrap gap-1.5">
-                          {skills.map((skill) => (
-                            <Badge key={skill} tone="slate">
+                          {skills.map((skill, idx) => (
+                            <Badge key={`${skill}-${idx}`} tone="slate">
                               {skill}
                             </Badge>
                           ))}

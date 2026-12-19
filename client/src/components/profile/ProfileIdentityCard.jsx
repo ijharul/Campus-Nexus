@@ -29,6 +29,7 @@ const ProfileIdentityCard = ({
   claiming,
   onClaimUsername,
 }) => {
+  const isMemberRole = ['student', 'alumni'].includes(profile?.role);
   const initials = getInitials(formData.name || profile?.name);
   const verificationStatus = profile?.verificationStatus || 'none';
   const verificationMeta = getVerificationMeta(verificationStatus);
@@ -91,7 +92,9 @@ const ProfileIdentityCard = ({
               <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50 truncate">
                 {formData.name || profile?.name || 'Your Profile'}
               </h2>
-              <Badge tone={verificationMeta.tone}>{verificationMeta.label}</Badge>
+              {isMemberRole && (
+                <Badge tone={verificationMeta.tone}>{verificationMeta.label}</Badge>
+              )}
             </div>
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
               Upload a square PNG, JPG, or WebP photo up to 5MB.
@@ -114,7 +117,8 @@ const ProfileIdentityCard = ({
         </CardContent>
       </Card>
 
-      {/* Verification & Public Handle Grid */}
+      {/* Verification & Public Handle Grid (Student & Alumni only) */}
+      {isMemberRole && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Institutional Verification */}
         <Card className="flex flex-col">
@@ -279,6 +283,7 @@ const ProfileIdentityCard = ({
           </CardContent>
         </Card>
       </div>
+      )}
     </div>
   );
 };

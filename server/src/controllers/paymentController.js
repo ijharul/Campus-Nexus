@@ -89,11 +89,31 @@ export const createOrder = async (req, res, next) => {
     const amountInPaise = plan.amount * 100;
     const instance = getRazorpayClient();
 
-    const order = await instance.orders.create({
-      amount: amountInPaise,
-      currency: 'INR',
-      receipt: `rcpt_${req.user._id.toString().slice(-8)}_${Date.now()}`,
-    });
+    let order;
+    try {
+      order = await instance.orders.create({
+        amount: amountInPaise,
+        currency: 'INR',
+        receipt: `rcpt_${req.user._id.toString().slice(-8)}_${Date.now()}`,
+      });
+    } catch (rzpErr) {
+      const upstreamStatus = rzpErr?.statusCode || rzpErr?.status;
+      console.error('Razorpay subscription order creation failed:', {
+        statusCode: upstreamStatus,
+        code: rzpErr?.error?.code || rzpErr?.code,
+        description: rzpErr?.error?.description || rzpErr?.message,
+      });
+      const isAuthFailure = upstreamStatus === 401 || upstreamStatus === 403;
+      const gatewayStatus = isAuthFailure ? 503 : 502;
+      const gatewayErr = new Error(
+        isAuthFailure
+          ? 'Payment gateway authentication failed. Please contact support.'
+          : 'Unable to initialize payment order. Please try again shortly.'
+      );
+      gatewayErr.statusCode = gatewayStatus;
+      res.status(gatewayStatus);
+      throw gatewayErr;
+    }
 
     if (!order || !order.id) {
       res.status(502);
@@ -154,12 +174,14 @@ export const verifyPayment = async (req, res, next) => {
       throw new Error('Invalid payment signature.');
     }
 
+    const validPlanIds = Object.keys(SUBSCRIPTION_PLANS);
     const payment = await Payment.findOneAndUpdate(
       {
         razorpayOrderId: orderId,
         userId: req.user._id,
         purpose: 'subscription',
         status: 'created',
+        planId: { $in: validPlanIds },
       },
       {
         $set: {
@@ -182,58 +204,99 @@ export const verifyPayment = async (req, res, next) => {
         throw new Error('Payment already verified');
       }
 
+      if (
+        existingPayment &&
+        existingPayment.status === 'created' &&
+        (!existingPayment.planId || !validPlanIds.includes(existingPayment.planId))
+      ) {
+        res.status(400);
+        throw new Error('Invalid subscription plan on payment order.');
+      }
+
       res.status(404);
       throw new Error('Payment order not found');
     }
 
-    if (
-      !payment.planId ||
-      !Object.prototype.hasOwnProperty.call(SUBSCRIPTION_PLANS, payment.planId)
-    ) {
-      res.status(400);
-      throw new Error('Invalid subscription plan on payment order.');
-    }
-
     const tokensToAdd = SUBSCRIPTION_PLANS[payment.planId].tokens;
-    const currentUser = await User.findById(req.user._id)
-      .select('expiryDate')
-      .lean();
+    let updatedUser;
 
-    if (!currentUser) {
-      res.status(404);
-      throw new Error('User not found');
-    }
+    try {
+      const currentUser = await User.findById(req.user._id)
+        .select('expiryDate planName planStatus')
+        .lean();
 
-    const now = new Date();
-    const base =
-      currentUser.expiryDate && new Date(currentUser.expiryDate) > now
-        ? new Date(currentUser.expiryDate)
-        : now;
-    const expiry = new Date(base);
+      if (!currentUser) {
+        const notFoundErr = new Error('User not found');
+        notFoundErr.statusCode = 404;
+        throw notFoundErr;
+      }
 
-    if (payment.planId === 'Monthly') {
-      expiry.setMonth(expiry.getMonth() + 1);
-    } else if (payment.planId === 'Yearly') {
-      expiry.setFullYear(expiry.getFullYear() + 1);
-    }
+      const now = new Date();
+      const hasUnexpiredPlan = Boolean(
+        currentUser.expiryDate && new Date(currentUser.expiryDate) > now
+      );
+      const base = hasUnexpiredPlan ? new Date(currentUser.expiryDate) : now;
+      const expiry = new Date(base);
 
-    const updatedUser = await User.findByIdAndUpdate(
-      req.user._id,
-      {
-        $inc: { tokens: tokensToAdd },
-        $set: {
-          planName: payment.planId,
-          planStatus: 'active',
-          paymentStatus: 'paid',
-          expiryDate: expiry,
-        },
-      },
-      { new: true }
-    ).select('planName tokens expiryDate planStatus');
+      if (payment.planId === 'Monthly') {
+        expiry.setMonth(expiry.getMonth() + 1);
+      } else if (payment.planId === 'Yearly') {
+        expiry.setFullYear(expiry.getFullYear() + 1);
+      }
 
-    if (!updatedUser) {
-      res.status(404);
-      throw new Error('User not found');
+      // Preserve 'Yearly' tier if an active unexpired Yearly subscriber purchases Monthly
+      const effectivePlanName =
+        currentUser.planName === 'Yearly' &&
+        currentUser.planStatus === 'active' &&
+        hasUnexpiredPlan &&
+        payment.planId === 'Monthly'
+          ? 'Yearly'
+          : payment.planId;
+
+      updatedUser = await User.findByIdAndUpdate(
+        req.user._id,
+        [
+          {
+            $set: {
+              tokens: {
+                $add: [
+                  {
+                    $convert: {
+                      input: '$tokens',
+                      to: 'double',
+                      onError: 0,
+                      onNull: 0,
+                    },
+                  },
+                  tokensToAdd,
+                ],
+              },
+              planName: effectivePlanName,
+              planStatus: 'active',
+              paymentStatus: 'paid',
+              expiryDate: expiry,
+            },
+          },
+        ],
+        { new: true }
+      ).select('planName tokens expiryDate planStatus');
+
+      if (!updatedUser) {
+        const notFoundErr = new Error('User not found');
+        notFoundErr.statusCode = 404;
+        throw notFoundErr;
+      }
+    } catch (fulfillErr) {
+      await Payment.updateOne(
+        { _id: payment._id, status: 'paid', razorpayPaymentId: paymentId },
+        { $set: { status: 'created' }, $unset: { razorpayPaymentId: 1 } }
+      ).catch((rollbackErr) => {
+        console.error(
+          'Failed to roll back subscription payment status:',
+          rollbackErr.message
+        );
+      });
+      throw fulfillErr;
     }
 
     res.json({

@@ -2046,4 +2046,159 @@ describe('Campus Nexus End-to-End Integration & Security Suite', () => {
       }
     });
   });
+
+  // ---------------------------------------------------------------------------
+  // 11. Regression Guards: Auth Error Metadata, Multi-User Onboarding & Hardening
+  // ---------------------------------------------------------------------------
+  describe('11. Regression Guards: Auth Error Metadata, Onboarding & Hardening', () => {
+    it('returns retryAfterSeconds & lockedUntil on 423 lockout and ACCOUNT_SUSPENDED on 403', async () => {
+      const signupRes = await request(app).post('/api/auth/signup').send({
+        name: 'Lock Meta User',
+        email: 'lockmeta+user@alpha.tech',
+        password: 'StrongPass!2026',
+        role: 'student',
+        collegeId: state.collegeA._id,
+      });
+      assert.equal(signupRes.status, 201);
+      const userId = signupRes.body._id;
+      const userToken = signupRes.body.token;
+
+      // Trigger 5 failed logins -> 423 with structured retry metadata
+      let lockRes;
+      for (let i = 1; i <= 5; i += 1) {
+        lockRes = await request(app).post('/api/auth/login').send({
+          email: 'lockmeta+user@alpha.tech',
+          password: `WrongMeta!${i}00`,
+        });
+      }
+      assert.equal(lockRes.status, 423);
+      assert.equal(typeof lockRes.body.retryAfterSeconds, 'number');
+      assert.ok(lockRes.body.retryAfterSeconds > 0);
+      assert.ok(lockRes.body.lockedUntil);
+
+      // Block user -> 403 login and 403 protected route both expose ACCOUNT_SUSPENDED
+      const blockRes = await request(app)
+        .put(`/api/users/${userId}/block`)
+        .set(authHeader(state.adminAToken));
+      assert.equal(blockRes.status, 200);
+
+      const blockedLogin = await request(app).post('/api/auth/login').send({
+        email: 'lockmeta+user@alpha.tech',
+        password: 'StrongPass!2026',
+      });
+      assert.equal(blockedLogin.status, 403);
+      assert.equal(blockedLogin.body.errorCode, 'ACCOUNT_SUSPENDED');
+
+      const blockedProfile = await request(app)
+        .get('/api/users/profile')
+        .set(authHeader(userToken));
+      assert.equal(blockedProfile.status, 403);
+      assert.equal(blockedProfile.body.errorCode, 'ACCOUNT_SUSPENDED');
+
+      await request(app)
+        .delete(`/api/users/${userId}`)
+        .set(authHeader(state.adminAToken));
+    });
+
+    it('allows multiple users to sign up under an already-pending college request and links all on approval', async () => {
+      const firstRes = await request(app).post('/api/auth/signup').send({
+        name: 'Delta Student One',
+        email: 'delta1@delta.tech',
+        password: 'StrongPass!2026',
+        role: 'student',
+        collegeId: 'other',
+        pendingCollege: 'Delta Institute of Design',
+        pendingCollegeAddress: 'Jaipur, India',
+      });
+      assert.equal(firstRes.status, 201);
+      assert.equal(firstRes.body.collegeRequestPending, true);
+
+      // Second student from the same pending college must succeed without creating a duplicate CollegeRequest
+      const secondRes = await request(app).post('/api/auth/signup').send({
+        name: 'Delta Student Two',
+        email: 'delta2@delta.tech',
+        password: 'StrongPass!2026',
+        role: 'student',
+        collegeId: 'other',
+        pendingCollege: 'Delta Institute of Design',
+        pendingCollegeAddress: 'Jaipur, India',
+      });
+      assert.equal(secondRes.status, 201);
+      assert.equal(secondRes.body.collegeRequestPending, true);
+
+      // Approve single pending request and verify BOTH students get linked
+      const superLogin = await request(app).post('/api/auth/login').send({
+        email: 'superadmin@campusnexus.tech',
+        password: 'RotatedSuperAdmin!2026',
+      });
+      assert.equal(superLogin.status, 200);
+      const freshSuperToken = superLogin.body.token;
+
+      const reqList = await request(app)
+        .get('/api/super/requests')
+        .set(authHeader(freshSuperToken));
+      const deltaReqs = reqList.body.filter(
+        (r) => r.collegeName === 'Delta Institute of Design'
+      );
+      assert.equal(deltaReqs.length, 1);
+
+      const approveRes = await request(app)
+        .put(`/api/super/requests/${deltaReqs[0]._id}/approve`)
+        .set(authHeader(freshSuperToken));
+      assert.equal(approveRes.status, 200);
+      const newCollegeId = approveRes.body.college._id.toString();
+
+      const [u1, u2] = await Promise.all([
+        User.findById(firstRes.body._id).lean(),
+        User.findById(secondRes.body._id).lean(),
+      ]);
+      assert.equal(u1.collegeId?.toString(), newCollegeId);
+      assert.equal(u2.collegeId?.toString(), newCollegeId);
+      assert.equal(u1.pendingCollege, '');
+      assert.equal(u2.pendingCollege, '');
+    });
+
+    it('blocks unset CGPA on minCGPA drives, blocks verify-request replay/farming, and returns users on superAdmin search', async () => {
+      // Student with NO cgpa set cannot bypass minCGPA drive
+      const unsetCgpaRes = await request(app).post('/api/auth/signup').send({
+        name: 'Unset CGPA Student',
+        email: 'unsetcgpa@alpha.tech',
+        password: 'StrongPass!2026',
+        role: 'student',
+        collegeId: state.collegeA._id,
+      });
+      assert.equal(unsetCgpaRes.status, 201);
+
+      const bypassApply = await request(app)
+        .post(`/api/drives/${state.driveAId}/apply`)
+        .set(authHeader(unsetCgpaRes.body.token));
+      assert.equal(bypassApply.status, 400);
+
+      // Already-verified alumni cannot re-submit verify-request to farm +25 points
+      const replayVerifyReq = await request(app)
+        .post('/api/users/verify-request')
+        .set(authHeader(state.alumniAToken))
+        .send({ college: 'Alpha Institute of Technology', graduationYear: 2020 });
+      assert.equal(replayVerifyReq.status, 400);
+
+      // superAdmin search returns matching platform users
+      const superLogin = await request(app).post('/api/auth/login').send({
+        email: 'superadmin@campusnexus.tech',
+        password: 'RotatedSuperAdmin!2026',
+      });
+      assert.equal(superLogin.status, 200);
+      const searchRes = await request(app)
+        .get('/api/search?q=Alice')
+        .set(authHeader(superLogin.body.token));
+      assert.equal(searchRes.status, 200);
+      assert.ok(
+        Array.isArray(searchRes.body.users) && searchRes.body.users.length >= 1,
+        'Expected superAdmin search to return matching users'
+      );
+
+      await request(app)
+        .delete(`/api/users/${unsetCgpaRes.body._id}`)
+        .set(authHeader(state.adminAToken));
+    });
+  });
 });

@@ -4,6 +4,9 @@ import { escapeHtml, isSafeHttpUrl } from './security.js';
 let cachedTransporter = null;
 let cachedCredentialsKey = null;
 
+export const isEmailConfigured = () =>
+  Boolean(process.env.GMAIL_USER?.trim() && process.env.GMAIL_APP_PASSWORD?.trim());
+
 /**
  * Lazily initializes and caches the SMTP transporter so env vars are always read
  * after dotenv bootstrap (avoiding ESM import hoisting issues).
@@ -24,6 +27,9 @@ const getTransporter = () => {
     cachedTransporter = nodemailer.createTransport({
       service: 'gmail',
       auth: { user, pass },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
     });
     cachedCredentialsKey = credentialsKey;
   }
@@ -31,8 +37,13 @@ const getTransporter = () => {
   return cachedTransporter;
 };
 
-const getFrontendBaseUrl = () =>
-  (process.env.FRONTEND_URL || 'http://localhost:3000').trim().replace(/\/+$/, '');
+export const getFrontendBaseUrl = () =>
+  (
+    process.env.FRONTEND_URL?.trim() ||
+    (process.env.NODE_ENV === 'production'
+      ? 'https://campus-nexus-ten.vercel.app'
+      : 'http://localhost:3000')
+  ).replace(/\/+$/, '');
 
 /**
  * @desc    Notify Super Admin of new college onboarding request
@@ -46,9 +57,12 @@ export const sendCollegeRequestAlert = async ({ collegeName, requesterEmail }) =
   const safeRequesterEmail = escapeHtml(requesterEmail);
   const reviewUrl = escapeHtml(`${getFrontendBaseUrl()}/admin/super/requests`);
 
+  const gmailUser = process.env.GMAIL_USER?.trim();
+  const superAdminEmail = process.env.SUPER_ADMIN_EMAIL?.trim();
+
   const mailOptions = {
-    from: `"Campus Nexus" <${process.env.GMAIL_USER}>`,
-    to: process.env.SUPER_ADMIN_EMAIL || process.env.GMAIL_USER,
+    from: `"Campus Nexus" <${gmailUser}>`,
+    to: superAdminEmail || gmailUser,
     subject: '🚨 Action Required: New Institute Onboarding Request',
     html: `
       <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
@@ -83,9 +97,11 @@ export const sendApprovalNotification = async ({ userEmail, collegeName }) => {
   const safeCollegeName = escapeHtml(collegeName);
   const loginUrl = escapeHtml(`${getFrontendBaseUrl()}/login`);
 
+  const gmailUser = process.env.GMAIL_USER?.trim();
+
   const mailOptions = {
-    from: `"Campus Nexus" <${process.env.GMAIL_USER}>`,
-    to: userEmail,
+    from: `"Campus Nexus" <${gmailUser}>`,
+    to: typeof userEmail === 'string' ? userEmail.trim() : userEmail,
     subject: '🎉 Your Institute has been Onboarded!',
     html: `
       <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
@@ -121,9 +137,11 @@ export const sendPasswordResetEmail = async ({ userEmail, resetUrl }) => {
 
   const safeResetUrl = escapeHtml(resetUrl);
 
+  const gmailUser = process.env.GMAIL_USER?.trim();
+
   const mailOptions = {
-    from: `"Campus Nexus Support" <${process.env.GMAIL_USER}>`,
-    to: userEmail,
+    from: `"Campus Nexus Support" <${gmailUser}>`,
+    to: typeof userEmail === 'string' ? userEmail.trim() : userEmail,
     subject: '🔐 Password Reset Request',
     html: `
       <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">

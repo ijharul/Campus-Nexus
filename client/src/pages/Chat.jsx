@@ -25,6 +25,8 @@ import {
   ExternalLink,
   AlertCircle,
   RefreshCw,
+  UserPlus,
+  Clock,
 } from 'lucide-react';
 import ReportModal from '../components/ReportModal';
 import Button from '../components/ui/Button';
@@ -50,11 +52,15 @@ export default function Chat() {
   const { socket, onlineUsers } = useContext(SocketContext);
 
   const userId = user?._id ? String(user._id) : null;
+  const userRole = user?.role || '';
+  const collegeId = getEntityId(user?.collegeId);
 
   const [rooms, setRooms] = useState([]);
   const [activeRoom, setActiveRoom] = useState(null);
   const [messages, setMessages] = useState([]);
   const [newMessage, setNewMessage] = useState('');
+  const [requestIntro, setRequestIntro] = useState('');
+  const [sendingChatRequest, setSendingChatRequest] = useState(false);
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -79,6 +85,25 @@ export default function Chat() {
   const historyAbortRef = useRef(null);
   const menuRef = useRef(null);
   const fileInputRef = useRef(null);
+  const socketRef = useRef(socket);
+  const generalGroupIdRef = useRef(collegeId ? `${collegeId}_general` : null);
+  const activeRoomRef = useRef(activeRoom);
+  const activeRoomIdRef = useRef(activeRoom?.id || null);
+  const lastSentDraftRef = useRef(null);
+  const peerMetaCacheRef = useRef(new Map());
+
+  useEffect(() => {
+    socketRef.current = socket;
+  }, [socket]);
+
+  useEffect(() => {
+    generalGroupIdRef.current = collegeId ? `${collegeId}_general` : null;
+  }, [collegeId]);
+
+  useEffect(() => {
+    activeRoomRef.current = activeRoom;
+    activeRoomIdRef.current = activeRoom?.id || null;
+  }, [activeRoom]);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -103,92 +128,114 @@ export default function Chat() {
     };
   }, [showMenu]);
 
-  const handleRoomSelect = useCallback(
-    async (room) => {
-      if (!room) return;
+  const handleRoomSelect = useCallback(async (room) => {
+    if (!room) return;
 
-      // Cancel any previous message history request
-      if (historyAbortRef.current) {
-        historyAbortRef.current.abort();
+    // Cancel any previous message history request
+    if (historyAbortRef.current) {
+      historyAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    historyAbortRef.current = controller;
+
+    // Leave previous non-general group room before joining a new room
+    const currentSocket = socketRef.current;
+    const previousGroupId = prevGroupIdRef.current;
+    if (
+      currentSocket &&
+      previousGroupId &&
+      previousGroupId !== room.groupId &&
+      previousGroupId !== generalGroupIdRef.current
+    ) {
+      currentSocket.emit('leaveRoom', previousGroupId);
+    }
+    prevGroupIdRef.current = room.groupId || null;
+
+    // Reset compose / edit state on room change
+    lastSentDraftRef.current = null;
+    setEditingMsgId(null);
+    setNewMessage('');
+    setRequestIntro('');
+    setShowMenu(false);
+    activeRoomRef.current = room;
+    activeRoomIdRef.current = room.id;
+    setActiveRoom(room);
+    setIsMobileListOpen(false);
+    setHistoryLoading(true);
+
+    try {
+      const params = room.groupId
+        ? { groupId: room.groupId }
+        : { receiverId: room.user?._id };
+      const { data } = await api.get('/chat/messages', {
+        params,
+        signal: controller.signal,
+      });
+      setMessages(Array.isArray(data) ? data : []);
+      if (socketRef.current && room.groupId) {
+        socketRef.current.emit('joinRoom', room.groupId);
       }
-      const controller = new AbortController();
-      historyAbortRef.current = controller;
-
-      // Leave previous group room before joining a new room
-      const previousGroupId = prevGroupIdRef.current;
-      if (socket && previousGroupId && previousGroupId !== room.groupId) {
-        socket.emit('leaveRoom', previousGroupId);
+    } catch (err) {
+      if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
+      toast.error(err.response?.data?.message || 'Unable to load conversation history.');
+      setMessages([]);
+    } finally {
+      if (historyAbortRef.current === controller) {
+        setHistoryLoading(false);
       }
-      prevGroupIdRef.current = room.groupId || null;
+    }
+  }, []);
 
-      // Reset compose / edit state on room change
-      setEditingMsgId(null);
-      setNewMessage('');
-      setShowMenu(false);
-      setActiveRoom(room);
-      setIsMobileListOpen(false);
-      setHistoryLoading(true);
+  // Ensure active group room is joined if socket initializes/reconnects after room selection
+  useEffect(() => {
+    if (socket && activeRoom?.groupId) {
+      socket.emit('joinRoom', activeRoom.groupId);
+    }
+  }, [socket, activeRoom?.groupId]);
 
-      try {
-        const params = room.groupId
-          ? { groupId: room.groupId }
-          : { receiverId: room.user?._id };
-        const { data } = await api.get('/chat/messages', {
-          params,
-          signal: controller.signal,
-        });
-        setMessages(Array.isArray(data) ? data : []);
-        if (socket && room.groupId) {
-          socket.emit('joinRoom', room.groupId);
-        }
-      } catch (err) {
-        if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
-        toast.error(err.response?.data?.message || 'Unable to load conversation history.');
-        setMessages([]);
-      } finally {
-        if (historyAbortRef.current === controller) {
-          setHistoryLoading(false);
-        }
-      }
-    },
-    [socket]
-  );
-
-  // Leave active group room & abort history fetch on unmount
+  // Leave active non-general group room & abort history fetch on unmount
   useEffect(() => {
     return () => {
       if (historyAbortRef.current) {
         historyAbortRef.current.abort();
       }
-      if (socket && prevGroupIdRef.current) {
-        socket.emit('leaveRoom', prevGroupIdRef.current);
+      const currentSocket = socketRef.current;
+      const prevGroup = prevGroupIdRef.current;
+      if (currentSocket && prevGroup && prevGroup !== generalGroupIdRef.current) {
+        currentSocket.emit('leaveRoom', prevGroup);
       }
     };
-  }, [socket]);
+  }, []);
 
   const fetchInitialData = useCallback(
-    async (signal) => {
-      if (!user || !userId) {
+    async (signal, { silent = false } = {}) => {
+      if (!userId) {
         setLoading(false);
         return;
       }
 
-      setLoading(true);
+      if (!silent) {
+        setLoading(true);
+      }
       setError(null);
 
       try {
-        const role = user.role?.toLowerCase();
+        const role = userRole.toLowerCase();
         const mentorshipPath =
-          role === 'alumni' || role === 'collegeadmin'
+          role === 'alumni'
             ? '/mentorship/mentor-requests'
-            : '/mentorship/my-requests';
+            : role === 'student'
+              ? '/mentorship/my-requests'
+              : null;
 
         const [reqsRes, mentorRes] = await Promise.all([
           api.get('/chat/requests', { signal }),
-          api.get(mentorshipPath, { signal }).catch((err) => {
-            if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') throw err;
-            return { data: [] };
-          }),
+          mentorshipPath
+            ? api.get(mentorshipPath, { signal }).catch((err) => {
+                if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') throw err;
+                return { data: [] };
+              })
+            : Promise.resolve({ data: [] }),
         ]);
 
         const rawReqs = Array.isArray(reqsRes.data) ? reqsRes.data : [];
@@ -201,7 +248,7 @@ export default function Chat() {
           )
         );
 
-        const cId = getEntityId(user.collegeId);
+        const cId = collegeId;
         const roomsList = [
           {
             id: 'global_hub',
@@ -210,6 +257,7 @@ export default function Chat() {
             groupId: 'global_community',
             type: 'group',
             icon: Globe,
+            connectionStatus: 'connected',
           },
         ];
 
@@ -221,6 +269,7 @@ export default function Chat() {
             groupId: `${cId}_general`,
             type: 'group',
             icon: Users,
+            connectionStatus: 'connected',
           });
           if (role === 'alumni' || role === 'collegeadmin') {
             roomsList.push({
@@ -230,6 +279,7 @@ export default function Chat() {
               groupId: `${cId}_alumni`,
               type: 'group',
               icon: ShieldCheck,
+              connectionStatus: 'connected',
             });
           }
           if (role === 'student' || role === 'collegeadmin') {
@@ -240,6 +290,7 @@ export default function Chat() {
               groupId: `${cId}_students`,
               type: 'group',
               icon: GraduationCap,
+              connectionStatus: 'connected',
             });
           }
         }
@@ -250,12 +301,18 @@ export default function Chat() {
           const other = senderId === userId ? r.receiver : r.sender;
           const otherId = getEntityId(other);
           if (other && otherId) {
+            const cachedMeta = peerMetaCacheRef.current.get(otherId);
             privateRoomsMap.set(otherId, {
               id: otherId,
               name: other.name || 'Member',
-              user: { ...other, requestId: r._id },
+              user: {
+                ...(cachedMeta || {}),
+                ...other,
+                requestId: r._id,
+              },
               type: 'private',
               icon: User,
+              connectionStatus: 'connected',
             });
           }
         });
@@ -266,23 +323,35 @@ export default function Chat() {
             const other = role === 'student' ? m.mentor : m.student;
             const otherId = getEntityId(other);
             if (other && otherId) {
+              const cachedMeta = peerMetaCacheRef.current.get(otherId);
               privateRoomsMap.set(otherId, {
                 id: otherId,
                 name: other.name || 'Connected Member',
-                user: { ...other, requestId: m._id },
+                user: {
+                  ...(cachedMeta || {}),
+                  ...other,
+                  requestId: m._id,
+                },
                 type: 'private',
                 icon: User,
+                connectionStatus: 'connected',
               });
             }
           });
 
         const allRooms = [...roomsList, ...Array.from(privateRoomsMap.values())];
-        setRooms(allRooms);
+        const currentActive = activeRoomRef.current;
 
-        if (selectId) {
+        if (selectId && String(selectId) !== userId) {
           const targetRoom = allRooms.find((r) => String(r.id) === String(selectId));
           if (targetRoom) {
-            handleRoomSelect(targetRoom);
+            setRooms(allRooms);
+            if (currentActive && String(currentActive.id) === String(targetRoom.id)) {
+              activeRoomRef.current = targetRoom;
+              setActiveRoom(targetRoom);
+            } else {
+              handleRoomSelect(targetRoom);
+            }
           } else {
             try {
               const { data: targetUser } = await api.get(
@@ -290,29 +359,91 @@ export default function Chat() {
                 { signal }
               );
               if (targetUser && targetUser._id) {
+                const targetUserId = String(targetUser._id);
+                const targetCollegeId = getEntityId(targetUser.collegeId);
+                peerMetaCacheRef.current.set(targetUserId, {
+                  collegeId: targetUser.collegeId ?? null,
+                  role: targetUser.role || null,
+                });
+                const isSameCollegeAdmin = Boolean(
+                  cId &&
+                    targetCollegeId &&
+                    cId === targetCollegeId &&
+                    (role === 'collegeadmin' || targetUser.role === 'collegeAdmin')
+                );
+                const pendingSent = rawReqs.find(
+                  (r) =>
+                    r &&
+                    r.status === 'pending' &&
+                    getEntityId(r.sender) === userId &&
+                    getEntityId(r.receiver) === targetUserId
+                );
+                const pendingReceived = rawReqs.find(
+                  (r) =>
+                    r &&
+                    r.status === 'pending' &&
+                    getEntityId(r.sender) === targetUserId &&
+                    getEntityId(r.receiver) === userId
+                );
+                const connectionStatus = isSameCollegeAdmin
+                  ? 'connected'
+                  : pendingSent
+                    ? 'pending_sent'
+                    : pendingReceived
+                      ? 'pending_received'
+                      : 'none';
+
                 const newRoom = {
-                  id: String(targetUser._id),
+                  id: targetUserId,
                   name: targetUser.name || 'Member',
                   user: targetUser,
                   type: 'private',
                   icon: User,
+                  connectionStatus,
+                  pendingRequestId: pendingReceived?._id || pendingSent?._id || null,
                 };
                 setRooms([newRoom, ...allRooms]);
-                handleRoomSelect(newRoom);
-              } else if (allRooms.length > 0) {
-                handleRoomSelect(allRooms[0]);
+                if (currentActive && String(currentActive.id) === targetUserId) {
+                  activeRoomRef.current = newRoom;
+                  setActiveRoom(newRoom);
+                } else {
+                  handleRoomSelect(newRoom);
+                }
+              } else {
+                setRooms(allRooms);
+                if (allRooms.length > 0 && !currentActive) {
+                  handleRoomSelect(allRooms[0]);
+                }
               }
             } catch (err) {
               if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') throw err;
-              if (allRooms.length > 0) handleRoomSelect(allRooms[0]);
+              setRooms(allRooms);
+              if (allRooms.length > 0 && !currentActive) {
+                handleRoomSelect(allRooms[0]);
+              }
             }
           }
-        } else if (allRooms.length > 0 && window.innerWidth >= 768) {
-          handleRoomSelect(allRooms[0]);
+        } else {
+          setRooms(allRooms);
+          if (currentActive) {
+            const matchingRoom = allRooms.find(
+              (r) => String(r.id) === String(currentActive.id)
+            );
+            if (matchingRoom) {
+              activeRoomRef.current = matchingRoom;
+              setActiveRoom(matchingRoom);
+            } else if (allRooms.length > 0 && window.innerWidth >= 768) {
+              handleRoomSelect(allRooms[0]);
+            }
+          } else if (allRooms.length > 0 && window.innerWidth >= 768) {
+            handleRoomSelect(allRooms[0]);
+          }
         }
       } catch (err) {
         if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
-        setError(err.response?.data?.message || 'Unable to load your conversations.');
+        if (!silent) {
+          setError(err.response?.data?.message || 'Unable to load your conversations.');
+        }
         toast.error('Unable to load conversations.');
       } finally {
         if (!signal?.aborted) {
@@ -320,7 +451,7 @@ export default function Chat() {
         }
       }
     },
-    [user, userId, selectId, handleRoomSelect]
+    [userId, userRole, collegeId, selectId, handleRoomSelect]
   );
 
   useEffect(() => {
@@ -328,6 +459,73 @@ export default function Chat() {
     fetchInitialData(controller.signal);
     return () => controller.abort();
   }, [fetchInitialData]);
+
+  // Hydrate missing peer collegeId/role for private rooms loaded from lightweight request payloads
+  const activePrivatePeerId =
+    activeRoom?.type === 'private' ? getEntityId(activeRoom.user) : null;
+  const activePrivatePeerHasCollegeField =
+    activeRoom?.type === 'private' &&
+    activeRoom.user !== null &&
+    activeRoom.user !== undefined &&
+    Object.prototype.hasOwnProperty.call(activeRoom.user, 'collegeId');
+
+  useEffect(() => {
+    if (!activePrivatePeerId || activePrivatePeerHasCollegeField) return;
+
+    const cached = peerMetaCacheRef.current.get(activePrivatePeerId);
+    if (cached) {
+      setActiveRoom((prev) =>
+        prev && String(prev.id) === activePrivatePeerId
+          ? { ...prev, user: { ...prev.user, ...cached } }
+          : prev
+      );
+      return;
+    }
+
+    const controller = new AbortController();
+    api
+      .get(`/users/${encodeURIComponent(activePrivatePeerId)}/profile`, {
+        signal: controller.signal,
+      })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        const meta = {
+          collegeId: data?.collegeId ?? null,
+          ...(data?.role ? { role: data.role } : {}),
+        };
+        peerMetaCacheRef.current.set(activePrivatePeerId, meta);
+        setActiveRoom((prev) =>
+          prev && String(prev.id) === activePrivatePeerId
+            ? { ...prev, user: { ...prev.user, ...meta } }
+            : prev
+        );
+        setRooms((prev) =>
+          prev.map((r) =>
+            String(r.id) === activePrivatePeerId
+              ? { ...r, user: { ...r.user, ...meta } }
+              : r
+          )
+        );
+      })
+      .catch((err) => {
+        if (
+          err?.code === 'ERR_CANCELED' ||
+          err?.name === 'CanceledError' ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
+        const fallbackMeta = { collegeId: null };
+        peerMetaCacheRef.current.set(activePrivatePeerId, fallbackMeta);
+        setActiveRoom((prev) =>
+          prev && String(prev.id) === activePrivatePeerId
+            ? { ...prev, user: { ...prev.user, ...fallbackMeta } }
+            : prev
+        );
+      });
+
+    return () => controller.abort();
+  }, [activePrivatePeerId, activePrivatePeerHasCollegeField]);
 
   // Scoped socket listeners using exact named handler references
   useEffect(() => {
@@ -350,6 +548,10 @@ export default function Chat() {
           (senderId === peerId && receiverId === userId) ||
           (senderId === userId && receiverId === peerId);
         if (!belongsToThread) return;
+      }
+
+      if (getEntityId(message.sender) === userId) {
+        lastSentDraftRef.current = null;
       }
 
       setMessages((prev) => {
@@ -387,6 +589,15 @@ export default function Chat() {
     const handleSocketError = (payload) => {
       if (payload?.message) {
         toast.error(payload.message);
+      }
+      const pendingDraft = lastSentDraftRef.current;
+      if (
+        pendingDraft &&
+        pendingDraft.roomId === activeRoomIdRef.current &&
+        Date.now() - pendingDraft.timestamp < 15000
+      ) {
+        setNewMessage((current) => (current.trim() ? current : pendingDraft.text));
+        lastSentDraftRef.current = null;
       }
     };
 
@@ -441,8 +652,54 @@ export default function Chat() {
       receiverId: activeRoom.groupId ? null : activeRoom.user?._id || null,
     };
 
+    lastSentDraftRef.current = {
+      text: trimmed,
+      roomId: activeRoom.id,
+      timestamp: Date.now(),
+    };
     socket.emit('sendMessage', payload);
     setNewMessage('');
+  };
+
+  const handleSendChatRequest = async (e) => {
+    e.preventDefault();
+    const receiverId = activeRoom?.user?._id;
+    if (!receiverId || sendingChatRequest) return;
+
+    setSendingChatRequest(true);
+    try {
+      const trimmedIntro = requestIntro.trim();
+      const { data } = await api.post('/chat/request', {
+        receiverId,
+        ...(trimmedIntro ? { message: trimmedIntro } : {}),
+      });
+      toast.success(`Chat request sent to ${activeRoom.name}.`);
+      setRequestIntro('');
+      setActiveRoom((prev) =>
+        prev && prev.id === activeRoom.id
+          ? {
+              ...prev,
+              connectionStatus: 'pending_sent',
+              pendingRequestId: data?._id || null,
+            }
+          : prev
+      );
+      setRooms((prev) =>
+        prev.map((r) =>
+          r.id === activeRoom.id
+            ? {
+                ...r,
+                connectionStatus: 'pending_sent',
+                pendingRequestId: data?._id || null,
+              }
+            : r
+        )
+      );
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Unable to send chat request.');
+    } finally {
+      setSendingChatRequest(false);
+    }
   };
 
   const deleteMsg = async (id) => {
@@ -493,6 +750,7 @@ export default function Chat() {
       return;
     }
 
+    const targetRoomId = activeRoom.id;
     const formData = new FormData();
     formData.append('file', file);
     if (activeRoom.groupId) {
@@ -504,7 +762,7 @@ export default function Chat() {
     setUploading(true);
     try {
       const { data } = await api.post('/chat/media', formData);
-      if (data) {
+      if (data && activeRoomIdRef.current === targetRoomId) {
         setMessages((prev) => {
           if (data._id && prev.some((m) => m._id === data._id)) return prev;
           return [...prev, data];
@@ -523,7 +781,7 @@ export default function Chat() {
     try {
       await api.put(`/chat/request/${encodeURIComponent(id)}`, { status });
       toast.success(status === 'accepted' ? 'Chat request accepted.' : 'Chat request declined.');
-      await fetchInitialData();
+      await fetchInitialData(undefined, { silent: true });
     } catch (err) {
       toast.error(err.response?.data?.message || 'Unable to update request.');
     } finally {
@@ -532,10 +790,18 @@ export default function Chat() {
   };
 
   const handleLeaveGroupRoom = () => {
-    if (socket && activeRoom?.groupId) {
-      socket.emit('leaveRoom', activeRoom.groupId);
+    const currentSocket = socketRef.current;
+    if (
+      currentSocket &&
+      activeRoom?.groupId &&
+      activeRoom.groupId !== generalGroupIdRef.current
+    ) {
+      currentSocket.emit('leaveRoom', activeRoom.groupId);
     }
     prevGroupIdRef.current = null;
+    lastSentDraftRef.current = null;
+    activeRoomRef.current = null;
+    activeRoomIdRef.current = null;
     setActiveRoom(null);
     setMessages([]);
     setEditingMsgId(null);
@@ -588,8 +854,27 @@ export default function Chat() {
     );
   }
 
+  const activePeer = activeRoom?.type === 'private' ? activeRoom.user : null;
+  const activePeerId = getEntityId(activePeer);
+  const activePeerCollegeId = getEntityId(activePeer?.collegeId);
   const activePeerOnline =
-    activeRoom?.type === 'private' && isUserOnline(onlineUsers, activeRoom.user?._id);
+    activeRoom?.type === 'private' && isUserOnline(onlineUsers, activePeerId);
+  const canReportActivePeer = Boolean(
+    activePeer &&
+      userId &&
+      activePeerId &&
+      activePeerId !== userId &&
+      userRole !== 'superAdmin' &&
+      activePeer.role !== 'superAdmin' &&
+      collegeId &&
+      activePeerCollegeId &&
+      collegeId === activePeerCollegeId
+  );
+  const activeConnectionStatus =
+    activeRoom?.type === 'private'
+      ? activeRoom.connectionStatus || 'connected'
+      : 'connected';
+  const canComposeInActiveRoom = activeConnectionStatus === 'connected';
 
   return (
     <div className="relative flex h-[calc(100vh-140px)] md:h-[calc(100vh-120px)] bg-white dark:bg-slate-900 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm">
@@ -858,7 +1143,7 @@ export default function Chat() {
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
-                {activeRoom.type === 'private' && (
+                {canReportActivePeer && (
                   <button
                     type="button"
                     onClick={() => setIsReporting(true)}
@@ -899,7 +1184,7 @@ export default function Chat() {
                       >
                         Clear view
                       </button>
-                      {activeRoom.type === 'private' && (
+                      {canReportActivePeer && (
                         <button
                           type="button"
                           role="menuitem"
@@ -938,10 +1223,22 @@ export default function Chat() {
               ) : messages.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center py-12">
                   <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
-                    No messages yet
+                    {canComposeInActiveRoom
+                      ? 'No messages yet'
+                      : activeConnectionStatus === 'pending_sent'
+                        ? 'Chat request pending'
+                        : activeConnectionStatus === 'pending_received'
+                          ? 'Incoming chat request'
+                          : 'Start a connection'}
                   </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-500">
-                    Start the conversation below.
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-500 max-w-xs">
+                    {canComposeInActiveRoom
+                      ? 'Start the conversation below.'
+                      : activeConnectionStatus === 'pending_sent'
+                        ? `Waiting for ${activeRoom.name} to accept your chat request.`
+                        : activeConnectionStatus === 'pending_received'
+                          ? `Accept ${activeRoom.name}'s request below to start chatting.`
+                          : `Send a chat request below to connect with ${activeRoom.name}.`}
                   </p>
                 </div>
               ) : (
@@ -1088,83 +1385,159 @@ export default function Chat() {
               <div ref={messagesEndRef} className="h-1" />
             </div>
 
-            {/* Composer */}
+            {/* Composer / Connection Request CTA */}
             <div className="p-3 sm:p-4 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800">
-              {editingMsgId && (
-                <div className="flex items-center justify-between px-3 py-1.5 mb-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/60 text-xs text-indigo-700 dark:text-indigo-300">
-                  <span>Editing message</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingMsgId(null);
-                      setNewMessage('');
-                    }}
-                    aria-label="Cancel editing"
-                    className="p-0.5 hover:text-indigo-900 dark:hover:text-indigo-100"
+              {!canComposeInActiveRoom ? (
+                activeConnectionStatus === 'pending_sent' ? (
+                  <div className="flex items-center justify-center gap-2.5 px-4 py-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs sm:text-sm text-amber-800 dark:text-amber-200">
+                    <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      Chat request sent to{' '}
+                      <span className="font-semibold">{activeRoom.name}</span>. Messaging will
+                      unlock once they accept.
+                    </span>
+                  </div>
+                ) : activeConnectionStatus === 'pending_received' &&
+                  activeRoom.pendingRequestId ? (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60">
+                    <p className="text-xs sm:text-sm text-amber-900 dark:text-amber-200">
+                      <span className="font-semibold">{activeRoom.name}</span> wants to
+                      connect with you on Messages.
+                    </p>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        loading={requestBusyId === activeRoom.pendingRequestId}
+                        onClick={() =>
+                          handleRequest(activeRoom.pendingRequestId, 'accepted')
+                        }
+                      >
+                        Accept
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={requestBusyId === activeRoom.pendingRequestId}
+                        onClick={() =>
+                          handleRequest(activeRoom.pendingRequestId, 'rejected')
+                        }
+                      >
+                        Decline
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={handleSendChatRequest}
+                    className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
                   >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              )}
-
-              <form onSubmit={sendMessage} className="flex items-center gap-2">
-                <label
-                  title="Attach image or PDF (max 5 MB)"
-                  className={`p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0 ${
-                    uploading ? 'opacity-60 pointer-events-none' : ''
-                  }`}
-                >
-                  <span className="sr-only">Attach image or PDF</span>
-                  {uploading ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
-                  ) : (
-                    <Paperclip className="w-4 h-4" aria-hidden="true" />
+                    <label htmlFor="chat-request-intro" className="sr-only">
+                      Optional introduction message
+                    </label>
+                    <input
+                      id="chat-request-intro"
+                      type="text"
+                      maxLength={1000}
+                      disabled={sendingChatRequest}
+                      value={requestIntro}
+                      onChange={(e) => setRequestIntro(e.target.value)}
+                      placeholder={`Add an optional note for ${activeRoom.name}...`}
+                      className="input-field flex-1"
+                    />
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      loading={sendingChatRequest}
+                      className="shrink-0"
+                    >
+                      {!sendingChatRequest && (
+                        <UserPlus className="w-4 h-4" aria-hidden="true" />
+                      )}
+                      Send Chat Request
+                    </Button>
+                  </form>
+                )
+              ) : (
+                <>
+                  {editingMsgId && (
+                    <div className="flex items-center justify-between px-3 py-1.5 mb-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/60 text-xs text-indigo-700 dark:text-indigo-300">
+                      <span>Editing message</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingMsgId(null);
+                          setNewMessage('');
+                        }}
+                        aria-label="Cancel editing"
+                        className="p-0.5 hover:text-indigo-900 dark:hover:text-indigo-100"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
                   )}
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    hidden
-                    disabled={uploading}
-                    onChange={handleMediaUpload}
-                    accept="image/*,application/pdf,.pdf"
-                  />
-                </label>
 
-                <label htmlFor="chat-message-input" className="sr-only">
-                  {editingMsgId ? 'Edit message' : 'Write a message'}
-                </label>
-                <input
-                  id="chat-message-input"
-                  type="text"
-                  value={newMessage}
-                  onChange={(e) => setNewMessage(e.target.value)}
-                  placeholder={
-                    editingMsgId
-                      ? 'Update your message and press Enter...'
-                      : `Message ${activeRoom.name}...`
-                  }
-                  className="input-field flex-1"
-                />
+                  <form onSubmit={sendMessage} className="flex items-center gap-2">
+                    <label
+                      title="Attach image or PDF (max 5 MB)"
+                      className={`p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0 ${
+                        uploading ? 'opacity-60 pointer-events-none' : ''
+                      }`}
+                    >
+                      <span className="sr-only">Attach image or PDF</span>
+                      {uploading ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                      ) : (
+                        <Paperclip className="w-4 h-4" aria-hidden="true" />
+                      )}
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        hidden
+                        disabled={uploading}
+                        onChange={handleMediaUpload}
+                        accept="image/*,application/pdf,.pdf"
+                      />
+                    </label>
 
-                <Button
-                  type="submit"
-                  disabled={!newMessage.trim() || uploading}
-                  aria-label={editingMsgId ? 'Save message' : 'Send message'}
-                  className="shrink-0"
-                >
-                  <Send className="w-4 h-4" aria-hidden="true" />
-                  <span className="hidden sm:inline">{editingMsgId ? 'Save' : 'Send'}</span>
-                </Button>
-              </form>
+                    <label htmlFor="chat-message-input" className="sr-only">
+                      {editingMsgId ? 'Edit message' : 'Write a message'}
+                    </label>
+                    <input
+                      id="chat-message-input"
+                      type="text"
+                      maxLength={4000}
+                      value={newMessage}
+                      onChange={(e) => setNewMessage(e.target.value)}
+                      placeholder={
+                        editingMsgId
+                          ? 'Update your message and press Enter...'
+                          : `Message ${activeRoom.name}...`
+                      }
+                      className="input-field flex-1"
+                    />
+
+                    <Button
+                      type="submit"
+                      disabled={!newMessage.trim() || uploading}
+                      aria-label={editingMsgId ? 'Save message' : 'Send message'}
+                      className="shrink-0"
+                    >
+                      <Send className="w-4 h-4" aria-hidden="true" />
+                      <span className="hidden sm:inline">{editingMsgId ? 'Save' : 'Send'}</span>
+                    </Button>
+                  </form>
+                </>
+              )}
             </div>
           </>
         )}
       </section>
 
       {/* Report Member Modal */}
-      {isReporting && activeRoom?.type === 'private' && activeRoom.user && (
+      {isReporting && canReportActivePeer && activePeer && (
         <ReportModal
-          targetUser={activeRoom.user}
+          targetUser={activePeer}
           onClose={() => setIsReporting(false)}
         />
       )}

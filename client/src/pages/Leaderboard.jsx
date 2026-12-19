@@ -24,7 +24,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../co
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
-import { getInitials } from '../utils/sanitizeUrl';
+import { getInitials, safeHref } from '../utils/sanitizeUrl';
 
 const MEDAL_STYLES = {
   1: {
@@ -122,7 +122,8 @@ const LeaderboardRow = ({ member, rank, score, category, isMe }) => {
   const medal = MEDAL_STYLES[rank];
   const MedalIcon = medal?.icon;
   const displayName = member?.name || 'Community Member';
-  const profilePath = member?.username ? `/u/${member.username}` : `/profile/${member._id}`;
+  const profilePath = `/profile/${encodeURIComponent(member._id)}`;
+  const avatarUrl = safeHref(member?.profilePicture);
   const isVerified = Array.isArray(member?.badges) && (
     member.badges.includes('Verified Alumni') || member.badges.includes('Verified Student')
   );
@@ -158,9 +159,9 @@ const LeaderboardRow = ({ member, rank, score, category, isMe }) => {
 
       {/* Local Avatar */}
       <div className="relative shrink-0">
-        {member?.profilePicture ? (
+        {avatarUrl ? (
           <img
-            src={member.profilePicture}
+            src={avatarUrl}
             alt={displayName}
             className={`w-11 h-11 rounded-full object-cover border border-slate-200 dark:border-slate-700 ${
               medal ? `ring-2 ${medal.ring}` : ''
@@ -235,7 +236,8 @@ export default function Leaderboard() {
   const [students, setStudents] = useState([]);
   const [myStats, setMyStats] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [alumniError, setAlumniError] = useState(null);
+  const [studentError, setStudentError] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [activeTab, setActiveTab] = useState('alumni');
   const [showRules, setShowRules] = useState(false);
@@ -243,7 +245,8 @@ export default function Leaderboard() {
   const isRankableMember = user?.role === 'student' || user?.role === 'alumni';
 
   const handleRetry = useCallback(() => {
-    setError(null);
+    setAlumniError(null);
+    setStudentError(null);
     setLoading(true);
     setReloadKey((prev) => prev + 1);
   }, []);
@@ -276,18 +279,29 @@ export default function Leaderboard() {
         if (allCanceled) return;
 
         const [alumniRes, studentRes, statsRes] = results;
+        let nextAlumniError = null;
+        let nextStudentError = null;
 
         if (alumniRes.status === 'fulfilled') {
           setAlumni(Array.isArray(alumniRes.value?.data) ? alumniRes.value.data : []);
         } else {
           setAlumni([]);
+          nextAlumniError =
+            alumniRes.reason?.response?.data?.message ||
+            'Unable to load alumni leaderboard rankings.';
         }
 
         if (studentRes.status === 'fulfilled') {
           setStudents(Array.isArray(studentRes.value?.data) ? studentRes.value.data : []);
         } else {
           setStudents([]);
+          nextStudentError =
+            studentRes.reason?.response?.data?.message ||
+            'Unable to load student leaderboard rankings.';
         }
+
+        setAlumniError(nextAlumniError);
+        setStudentError(nextStudentError);
 
         if (isRankableMember && statsRes?.status === 'fulfilled') {
           setMyStats(statsRes.value?.data || null);
@@ -295,12 +309,12 @@ export default function Leaderboard() {
           setMyStats(null);
         }
 
-        if (alumniRes.status === 'rejected' && studentRes.status === 'rejected') {
-          const message = 'Unable to load community leaderboard rankings.';
-          setError(message);
-          toast.error(message);
-        } else {
-          setError(null);
+        if (nextAlumniError && nextStudentError) {
+          toast.error('Unable to load community leaderboard rankings.');
+        } else if (nextAlumniError) {
+          toast.error(nextAlumniError);
+        } else if (nextStudentError) {
+          toast.error(nextStudentError);
         }
       } finally {
         if (isActive) setLoading(false);
@@ -316,6 +330,7 @@ export default function Leaderboard() {
   }, [user?.role, isRankableMember, reloadKey]);
 
   const currentList = activeTab === 'alumni' ? alumni : students;
+  const activeTabError = activeTab === 'alumni' ? alumniError : studentError;
 
   const rankedMembers = useMemo(() => {
     let currentRank = 1;
@@ -353,26 +368,6 @@ export default function Leaderboard() {
           </Badge>
         }
       />
-
-      {error && (
-        <Card className="border-rose-200 dark:border-rose-900/60 bg-rose-50/60 dark:bg-rose-950/30">
-          <CardContent className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
-              <div>
-                <p className="text-sm font-semibold text-rose-900 dark:text-rose-200">
-                  Could not load rankings
-                </p>
-                <p className="text-xs text-rose-700 dark:text-rose-300 mt-0.5">{error}</p>
-              </div>
-            </div>
-            <Button variant="secondary" size="sm" onClick={handleRetry}>
-              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-              Retry
-            </Button>
-          </CardContent>
-        </Card>
-      )}
 
       {/* Personal Standing Summary (Students & Alumni Only) */}
       {isRankableMember && myStats && (
@@ -489,8 +484,14 @@ export default function Leaderboard() {
           className="tab-switcher"
         >
           {[
-            { id: 'alumni', label: `Top Alumni (${alumni.length})` },
-            { id: 'students', label: `Top Students (${students.length})` },
+            {
+              id: 'alumni',
+              label: alumniError ? 'Top Alumni' : `Top Alumni (${alumni.length})`,
+            },
+            {
+              id: 'students',
+              label: studentError ? 'Top Students' : `Top Students (${students.length})`,
+            },
           ].map((tab) => {
             const isSelected = activeTab === tab.id;
             return (
@@ -508,7 +509,29 @@ export default function Leaderboard() {
           })}
         </div>
 
-        {rankedMembers.length === 0 ? (
+        {activeTabError ? (
+          <Card className="border-rose-200 dark:border-rose-900/60 bg-rose-50/60 dark:bg-rose-950/30">
+            <CardContent className="py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <p className="text-sm font-semibold text-rose-900 dark:text-rose-200">
+                    {activeTab === 'alumni'
+                      ? 'Could not load alumni rankings'
+                      : 'Could not load student rankings'}
+                  </p>
+                  <p className="text-xs text-rose-700 dark:text-rose-300 mt-0.5">
+                    {activeTabError}
+                  </p>
+                </div>
+              </div>
+              <Button variant="secondary" size="sm" onClick={handleRetry} className="shrink-0">
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                Retry
+              </Button>
+            </CardContent>
+          </Card>
+        ) : rankedMembers.length === 0 ? (
           <EmptyState
             icon={Trophy}
             title="No rankings available yet"

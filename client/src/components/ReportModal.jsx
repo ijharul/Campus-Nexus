@@ -8,21 +8,27 @@ const ReportModal = ({ targetUser, onClose, onSuccess }) => {
   const [reason, setReason] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const targetUserId = targetUser?._id || null;
+
+  useEffect(() => {
+    setReason('');
+  }, [targetUserId]);
+
   useEffect(() => {
     if (!targetUser) return;
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !loading) {
         onClose?.();
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [targetUser, onClose]);
+  }, [targetUser, loading, onClose]);
 
   if (!targetUser) return null;
 
   const handleBackdropClick = (event) => {
-    if (event.target === event.currentTarget) {
+    if (!loading && event.target === event.currentTarget) {
       onClose?.();
     }
   };
@@ -72,9 +78,10 @@ const ReportModal = ({ targetUser, onClose, onSuccess }) => {
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => !loading && onClose?.()}
+            disabled={loading}
             aria-label="Close report dialog"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 disabled:pointer-events-none"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -101,6 +108,7 @@ const ReportModal = ({ targetUser, onClose, onSuccess }) => {
               id="report-reason"
               required
               rows={4}
+              disabled={loading}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder="Describe the issue (e.g., harassment, impersonation, inappropriate content)..."
@@ -109,7 +117,11 @@ const ReportModal = ({ targetUser, onClose, onSuccess }) => {
           </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-2">
-            <Button variant="secondary" onClick={onClose} disabled={loading}>
+            <Button
+              variant="secondary"
+              onClick={() => !loading && onClose?.()}
+              disabled={loading}
+            >
               Cancel
             </Button>
             <Button

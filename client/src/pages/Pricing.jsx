@@ -22,28 +22,92 @@ import Badge from '../components/ui/Badge';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '../components/ui/Card';
 
 const RAZORPAY_SCRIPT_SRC = 'https://checkout.razorpay.com/v1/checkout.js';
+const RAZORPAY_LOAD_TIMEOUT_MS = 10000;
+let razorpayScriptPromise = null;
 
-const loadRazorpayScript = () =>
-  new Promise((resolve) => {
-    if (window.Razorpay) {
-      resolve(true);
-      return;
-    }
+const loadRazorpayScript = () => {
+  if (typeof window !== 'undefined' && window.Razorpay) {
+    return Promise.resolve(true);
+  }
+  if (razorpayScriptPromise) {
+    return razorpayScriptPromise;
+  }
+
+  razorpayScriptPromise = new Promise((resolve) => {
+    let settled = false;
+    let timeoutId = null;
+
+    const finish = (ok, scriptEl) => {
+      if (settled) return;
+      settled = true;
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      if (!ok) {
+        razorpayScriptPromise = null;
+        if (scriptEl && scriptEl.parentNode) {
+          scriptEl.remove();
+        }
+      }
+      resolve(ok);
+    };
 
     const existing = document.querySelector(`script[src="${RAZORPAY_SCRIPT_SRC}"]`);
     if (existing) {
-      existing.addEventListener('load', () => resolve(true), { once: true });
-      existing.addEventListener('error', () => resolve(false), { once: true });
-      return;
+      if (window.Razorpay) {
+        finish(true);
+        return;
+      }
+      if (existing.dataset.razorpayState === 'loading') {
+        timeoutId = window.setTimeout(() => {
+          existing.dataset.razorpayState = 'failed';
+          finish(Boolean(window.Razorpay), existing);
+        }, RAZORPAY_LOAD_TIMEOUT_MS);
+        existing.addEventListener(
+          'load',
+          () => finish(Boolean(window.Razorpay), existing),
+          { once: true }
+        );
+        existing.addEventListener(
+          'error',
+          () => {
+            existing.dataset.razorpayState = 'failed';
+            existing.remove();
+            finish(false, existing);
+          },
+          { once: true }
+        );
+        return;
+      }
+      existing.remove();
     }
 
     const script = document.createElement('script');
     script.src = RAZORPAY_SCRIPT_SRC;
     script.async = true;
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
+    script.dataset.razorpayState = 'loading';
+
+    timeoutId = window.setTimeout(() => {
+      script.dataset.razorpayState = 'failed';
+      finish(Boolean(window.Razorpay), script);
+    }, RAZORPAY_LOAD_TIMEOUT_MS);
+
+    script.onload = () => {
+      const loaded = Boolean(window.Razorpay);
+      script.dataset.razorpayState = loaded ? 'loaded' : 'failed';
+      finish(loaded, script);
+    };
+    script.onerror = () => {
+      script.dataset.razorpayState = 'failed';
+      script.remove();
+      finish(false, script);
+    };
     document.body.appendChild(script);
   });
+
+  return razorpayScriptPromise;
+};
 
 const PLANS = [
   {
@@ -160,6 +224,7 @@ const Pricing = () => {
     }
 
     setLoading(planId);
+    let verificationStarted = false;
     try {
       const isLoaded = await loadRazorpayScript();
       if (!isLoaded || !window.Razorpay) {
@@ -182,6 +247,7 @@ const Pricing = () => {
           email: user?.email || '',
         },
         handler: async (response) => {
+          verificationStarted = true;
           try {
             const { data } = await api.post('/payment/verify', {
               razorpay_payment_id: response.razorpay_payment_id,
@@ -198,25 +264,31 @@ const Pricing = () => {
             });
 
             toast.success(`${planId} Pass activated! Credits added to your account.`);
-            setLoading(null);
             navigate('/student/dashboard');
           } catch (err) {
-            setLoading(null);
             toast.error(
               err.response?.data?.message ||
                 'Payment verification failed. Please contact support with your payment ID.'
             );
+          } finally {
+            setLoading(null);
           }
         },
         theme: { color: '#D94826' },
         modal: {
-          ondismiss: () => setLoading(null),
+          ondismiss: () => {
+            if (!verificationStarted) {
+              setLoading(null);
+            }
+          },
         },
       };
 
       const rzp = new window.Razorpay(options);
       rzp.on('payment.failed', (r) => {
-        setLoading(null);
+        if (!verificationStarted) {
+          setLoading(null);
+        }
         toast.error(
           r?.error?.description || 'Payment did not complete. Please try again.'
         );
@@ -232,7 +304,9 @@ const Pricing = () => {
 
   const currentTokens = user?.tokens ?? 0;
   const normalizedPlan = (user?.planName || 'Free').trim().toLowerCase();
-  const isActivePaid = user?.planStatus === 'active';
+  const isActivePaid =
+    user?.planStatus === 'active' &&
+    (!user?.expiryDate || new Date(user.expiryDate).getTime() > Date.now());
   const currentPlanLabel =
     normalizedPlan === 'none' || !normalizedPlan
       ? 'Free'
@@ -339,16 +413,18 @@ const Pricing = () => {
                   variant={plan.popular ? 'primary' : 'secondary'}
                   size="lg"
                   loading={isPlanLoading}
-                  disabled={plan.disabled || anyCheckoutActive || isCurrent}
+                  disabled={plan.disabled || anyCheckoutActive}
                   onClick={() => handleUpgrade(plan.id)}
                   className="w-full"
                 >
                   {isPlanLoading
                     ? 'Opening checkout...'
-                    : isCurrent
-                      ? 'Current Active Pass'
-                      : plan.id === 'Free'
-                        ? 'Included Free'
+                    : plan.id === 'Free'
+                      ? isCurrent
+                        ? 'Current Active Pass'
+                        : 'Included Free'
+                      : isCurrent
+                        ? 'Renew / Top Up Pass'
                         : `Purchase ${plan.name}`}
                 </Button>
               </CardFooter>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useContext } from 'react';
+import { useState, useEffect, useContext, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
@@ -14,11 +14,13 @@ import {
   ArrowRight,
   AlertCircle,
   ChevronDown,
+  RefreshCw,
 } from 'lucide-react';
 import api from '../services/api';
 import { ThemeContext } from '../contexts/ThemeContext';
 import { safeHref } from '../utils/sanitizeUrl';
 import { evaluatePassword } from '../utils/passwordPolicy';
+import { extractApiError } from '../utils/apiError';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import PasswordStrengthMeter from '../components/ui/PasswordStrengthMeter';
@@ -43,37 +45,60 @@ const Signup = () => {
 
   const [colleges, setColleges] = useState([]);
   const [loadingColleges, setLoadingColleges] = useState(true);
+  const [collegesError, setCollegesError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  const alertRef = useRef(null);
+  const isMountedRef = useRef(true);
   const { isDark, toggleTheme } = useContext(ThemeContext);
   const navigate = useNavigate();
 
-  useEffect(() => {
-    let active = true;
-
-    const fetchColleges = async () => {
-      try {
-        const res = await api.get('/colleges');
-        if (active) {
-          setColleges(Array.isArray(res.data) ? res.data : []);
-        }
-      } catch {
-        if (active) {
-          setColleges([]);
-        }
-      } finally {
-        if (active) {
-          setLoadingColleges(false);
-        }
-      }
-    };
-
-    fetchColleges();
-    return () => {
-      active = false;
-    };
+  const reportSignupError = useCallback((message) => {
+    setError(message);
+    toast.error(message, { id: 'auth-signup-error' });
+    requestAnimationFrame(() => {
+      alertRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
   }, []);
+
+  const fetchColleges = useCallback(async (signal) => {
+    setLoadingColleges(true);
+    setCollegesError('');
+    try {
+      const res = await api.get('/colleges', signal ? { signal } : undefined);
+      if (!isMountedRef.current) return;
+      if (!Array.isArray(res.data)) {
+        const msg = 'Unable to load colleges right now.';
+        setColleges([]);
+        setCollegesError(msg);
+        toast.error(msg, { id: 'signup-colleges-error' });
+        return;
+      }
+      setColleges(res.data);
+    } catch (err) {
+      if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
+      if (!isMountedRef.current) return;
+      const msg = extractApiError(err, 'Unable to load colleges right now.').message;
+      setColleges([]);
+      setCollegesError(msg);
+      toast.error(msg, { id: 'signup-colleges-error' });
+    } finally {
+      if (isMountedRef.current && !signal?.aborted) {
+        setLoadingColleges(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const controller = new AbortController();
+    fetchColleges(controller.signal);
+    return () => {
+      isMountedRef.current = false;
+      controller.abort();
+    };
+  }, [fetchColleges]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -109,31 +134,38 @@ const Signup = () => {
     const trimmedPendingWebsite = form.pendingCollegeWebsite.trim();
 
     if (!trimmedName) {
-      setError('Please enter your full name.');
+      reportSignupError('Please enter your full name.');
+      return;
+    }
+
+    if (trimmedName.length > 100) {
+      reportSignupError('Name must be 100 characters or fewer.');
       return;
     }
 
     if (!EMAIL_REGEX.test(trimmedEmail)) {
-      setError('Please enter a valid email address.');
+      reportSignupError('Please enter a valid email address.');
       return;
     }
 
     if (!form.collegeId) {
-      setError('Please select your college or choose "Add my college".');
+      reportSignupError('Please select your college or choose "+ Add new college".');
       return;
     }
 
     if (form.collegeId === 'other') {
       if (!trimmedPendingCollege) {
-        setError('Please enter your college name.');
+        reportSignupError('Please enter your college name.');
         return;
       }
       if (!trimmedPendingAddress) {
-        setError('Please enter your college city or address.');
+        reportSignupError('Please enter your college city or address.');
         return;
       }
       if (trimmedPendingWebsite && !safeHref(trimmedPendingWebsite)) {
-        setError('Please enter a valid college website starting with http:// or https://.');
+        reportSignupError(
+          'Please include http:// or https:// in the college website (e.g., https://college.edu).'
+        );
         return;
       }
     }
@@ -146,7 +178,7 @@ const Signup = () => {
         batchYear < MIN_BATCH_YEAR ||
         batchYear > MAX_BATCH_YEAR
       ) {
-        setError(
+        reportSignupError(
           `Please enter a valid graduation year between ${MIN_BATCH_YEAR} and ${MAX_BATCH_YEAR}.`
         );
         return;
@@ -155,12 +187,12 @@ const Signup = () => {
 
     const passwordCheck = evaluatePassword(form.password);
     if (!passwordCheck.isValid) {
-      setError(passwordCheck.message);
+      reportSignupError(passwordCheck.message);
       return;
     }
 
     if (form.password !== form.confirmPassword) {
-      setError('Passwords do not match.');
+      reportSignupError('Passwords do not match.');
       return;
     }
 
@@ -187,20 +219,26 @@ const Signup = () => {
     setIsSubmitting(true);
     try {
       const res = await api.post('/auth/signup', payload);
-      if (res.status === 201 || res.data?._id) {
+      if (res.data && typeof res.data === 'object' && res.data._id) {
+        const isPendingCollege =
+          Boolean(res.data?.collegeRequestPending) || form.collegeId === 'other';
         toast.success(
-          form.collegeId === 'other'
+          isPendingCollege
             ? 'Account created and college onboarding request submitted. Please sign in.'
             : 'Account created successfully! Please sign in.'
         );
         navigate('/login', { replace: true });
       } else {
-        setError('Registration could not be completed. Please try again.');
+        reportSignupError(
+          'Unexpected response from server. Registration could not be verified — please try again.'
+        );
       }
     } catch (err) {
-      setError(
-        err.response?.data?.message || 'Registration failed. Please review your details and try again.'
+      const parsed = extractApiError(
+        err,
+        'Registration failed. Please review your details and try again.'
       );
+      reportSignupError(parsed.message);
     } finally {
       setIsSubmitting(false);
     }
@@ -317,8 +355,10 @@ const Signup = () => {
               <form onSubmit={handleSubmit} className="space-y-3" noValidate>
                 {error && (
                   <div
+                    ref={alertRef}
+                    tabIndex={-1}
                     role="alert"
-                    className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-xs sm:text-sm text-rose-700 dark:text-rose-300"
+                    className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-xs sm:text-sm text-rose-700 dark:text-rose-300 outline-none"
                   >
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>{error}</span>
@@ -420,6 +460,23 @@ const Signup = () => {
                         <ChevronDown className="h-4 w-4" aria-hidden="true" />
                       </div>
                     </div>
+                    {collegesError && (
+                      <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200">
+                        <span className="leading-snug">{collegesError}</span>
+                        <button
+                          type="button"
+                          onClick={() => fetchColleges()}
+                          disabled={loadingColleges}
+                          className="inline-flex items-center gap-1 shrink-0 font-semibold text-amber-900 dark:text-amber-100 hover:underline disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            className={`w-3 h-3 ${loadingColleges ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
+                          Retry
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {form.role === 'alumni' && (

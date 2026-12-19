@@ -5,6 +5,7 @@ import Donation from '../models/Donation.js';
 import Campaign from '../models/Campaign.js';
 import Payment from '../models/Payment.js';
 import College from '../models/College.js';
+import User from '../models/User.js';
 import { createNotify } from '../utils/notification.js';
 
 const MAX_DONATION_AMOUNT = 10000000;
@@ -92,7 +93,12 @@ export const createDonationOrder = async (req, res, next) => {
       throw new Error('Invalid donation amount.');
     }
 
-    const roundedAmount = Math.round(numericAmount);
+    if (!Number.isInteger(numericAmount)) {
+      res.status(400);
+      throw new Error('Please enter a whole rupee amount.');
+    }
+
+    const roundedAmount = numericAmount;
     const amountInPaise = roundedAmount * 100;
 
     let campaign = null;
@@ -114,6 +120,11 @@ export const createDonationOrder = async (req, res, next) => {
         _id: campaignId,
         collegeId: req.user.collegeId,
         isActive: true,
+        $or: [
+          { endDate: null },
+          { endDate: { $exists: false } },
+          { endDate: { $gt: new Date() } },
+        ],
       }).lean();
 
       if (!campaign) {
@@ -129,11 +140,31 @@ export const createDonationOrder = async (req, res, next) => {
 
     const instance = getRazorpayClient();
 
-    const order = await instance.orders.create({
-      amount: amountInPaise,
-      currency: 'INR',
-      receipt: `don_${req.user._id.toString().slice(-6)}_${Date.now()}`,
-    });
+    let order;
+    try {
+      order = await instance.orders.create({
+        amount: amountInPaise,
+        currency: 'INR',
+        receipt: `don_${req.user._id.toString().slice(-6)}_${Date.now()}`,
+      });
+    } catch (rzpErr) {
+      const upstreamStatus = rzpErr?.statusCode || rzpErr?.status;
+      console.error('Razorpay donation order creation failed:', {
+        statusCode: upstreamStatus,
+        code: rzpErr?.error?.code || rzpErr?.code,
+        description: rzpErr?.error?.description || rzpErr?.message,
+      });
+      const isAuthFailure = upstreamStatus === 401 || upstreamStatus === 403;
+      const gatewayStatus = isAuthFailure ? 503 : 502;
+      const gatewayErr = new Error(
+        isAuthFailure
+          ? 'Payment gateway authentication failed. Please contact support.'
+          : 'Unable to initialize payment order. Please try again shortly.'
+      );
+      gatewayErr.statusCode = gatewayStatus;
+      res.status(gatewayStatus);
+      throw gatewayErr;
+    }
 
     if (!order || !order.id) {
       res.status(502);
@@ -196,6 +227,7 @@ export const verifyDonation = async (req, res, next) => {
         userId: req.user._id,
         purpose: 'donation',
         status: 'created',
+        collegeId: { $ne: null },
       },
       {
         $set: {
@@ -218,30 +250,66 @@ export const verifyDonation = async (req, res, next) => {
         throw new Error('Donation payment already verified.');
       }
 
+      if (
+        existingPayment &&
+        existingPayment.status === 'created' &&
+        !existingPayment.collegeId
+      ) {
+        res.status(400);
+        throw new Error('Donation order is missing an associated college.');
+      }
+
       res.status(404);
       throw new Error('Donation payment order not found.');
     }
 
-    if (!payment.collegeId) {
-      res.status(400);
-      throw new Error('Donation order is missing an associated college.');
+    let donation;
+    try {
+      donation = await Donation.create({
+        donorId: req.user._id,
+        collegeId: payment.collegeId,
+        amount: payment.amount,
+        message: payment.message || '',
+        campaignId: payment.campaignId || undefined,
+        paymentId,
+        orderId,
+      });
+
+      if (payment.campaignId) {
+        await Campaign.findOneAndUpdate(
+          { _id: payment.campaignId, collegeId: payment.collegeId },
+          { $inc: { raisedAmount: payment.amount } }
+        );
+      }
+    } catch (fulfillErr) {
+      if (donation?._id) {
+        await Donation.deleteOne({ _id: donation._id }).catch(() => {});
+      }
+      await Payment.updateOne(
+        { _id: payment._id, status: 'paid', razorpayPaymentId: paymentId },
+        { $set: { status: 'created' }, $unset: { razorpayPaymentId: 1 } }
+      ).catch((rollbackErr) => {
+        console.error(
+          'Failed to roll back donation payment status:',
+          rollbackErr.message
+        );
+      });
+      throw fulfillErr;
     }
 
-    const donation = await Donation.create({
-      donorId: req.user._id,
-      collegeId: payment.collegeId,
-      amount: payment.amount,
-      message: payment.message || '',
-      campaignId: payment.campaignId || undefined,
-      paymentId,
-      orderId,
-    });
-
-    if (payment.campaignId) {
-      await Campaign.findOneAndUpdate(
-        { _id: payment.campaignId, collegeId: payment.collegeId },
-        { $inc: { raisedAmount: payment.amount } }
-      );
+    // Award real contribution points (1 pt per ₹100) so Profile & Leaderboard match AlumniDonations
+    const points = Math.floor(payment.amount / 100);
+    if (points > 0) {
+      try {
+        await User.findByIdAndUpdate(req.user._id, {
+          $inc: { contributionScore: points },
+        });
+      } catch (scoreErr) {
+        console.error(
+          'Failed to award donation contribution points:',
+          scoreErr.message
+        );
+      }
     }
 
     // Notify College Admin asynchronously without blocking or failing the response

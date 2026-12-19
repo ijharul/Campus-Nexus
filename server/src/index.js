@@ -1,4 +1,5 @@
 import "./config/env.js";
+import fs from "fs";
 import http from "http";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -14,7 +15,6 @@ import { errorHandler, notFound } from "./middlewares/errorHandler.js";
 import {
   sanitizeRequest,
   apiLimiter,
-  authLimiter,
   aiLimiter,
 } from "./middlewares/securityMiddleware.js";
 import authRoutes from "./routes/authRoutes.js";
@@ -62,6 +62,7 @@ app.use(
     },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    exposedHeaders: ["RateLimit", "RateLimit-Policy", "Retry-After"],
   })
 );
 app.use(express.json({ limit: "1mb" }));
@@ -76,7 +77,7 @@ app.get("/", (req, res) =>
 app.use("/api", apiLimiter);
 
 // API Routes
-app.use("/api/auth", authLimiter, authRoutes);
+app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/colleges", collegeRoutes);
 app.use("/api/mentorship", mentorshipRoutes);
@@ -176,9 +177,21 @@ const startServer = async (port = PORT) => {
   });
 };
 
+const normalizeEntryPath = (targetPath) => {
+  if (!targetPath) return "";
+  let resolved;
+  try {
+    resolved = fs.realpathSync(targetPath);
+  } catch {
+    resolved = path.resolve(targetPath);
+  }
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+};
+
 const isDirectRun =
   Boolean(process.argv[1]) &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+  normalizeEntryPath(process.argv[1]) ===
+    normalizeEntryPath(fileURLToPath(import.meta.url));
 
 if (isDirectRun && process.env.NODE_ENV !== "test") {
   process.once("SIGTERM", () => gracefulShutdown("SIGTERM"));

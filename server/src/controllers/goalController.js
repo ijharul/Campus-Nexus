@@ -165,7 +165,7 @@ export const updateGoal = async (req, res, next) => {
     const goal = await Goal.findOneAndUpdate(
       { _id: req.params.id, studentId: req.user._id },
       { $set: updates },
-      { new: true }
+      { new: true, runValidators: true }
     );
 
     if (!goal) {

@@ -27,24 +27,38 @@ export const globalSearch = async (req, res, next) => {
     const role = req.user.role;
     const collegeId = req.user.collegeId || null;
 
-    // 1. User search: strictly college-scoped, non-blocked, student/alumni only, never expose email
-    const userSearchPromise = collegeId
-      ? User.find({
-          collegeId,
-          isBlocked: { $ne: true },
-          role: { $in: ['student', 'alumni'] },
-          $or: [
-            { name: regex },
-            { skills: { $in: [regex] } },
-            { company: regex },
-            { currentRole: regex },
-            { role: regex },
-          ],
-        })
-          .select('name username profilePicture role currentRole company branch year')
-          .limit(5)
-          .lean()
-      : Promise.resolve([]);
+    const userMatchOr = [
+      { name: regex },
+      { skills: { $in: [regex] } },
+      { company: regex },
+      { currentRole: regex },
+      { role: regex },
+    ];
+
+    // 1. User search: platform-wide non-superAdmin for superAdmin; strictly college-scoped student/alumni for others, never expose email
+    let userSearchPromise = Promise.resolve([]);
+    if (role === 'superAdmin') {
+      userSearchPromise = User.find({
+        isBlocked: { $ne: true },
+        role: { $in: ['student', 'alumni', 'collegeAdmin'] },
+        $or: userMatchOr,
+      })
+        .select(
+          'name username profilePicture role currentRole company branch year collegeId'
+        )
+        .limit(5)
+        .lean();
+    } else if (collegeId) {
+      userSearchPromise = User.find({
+        collegeId,
+        isBlocked: { $ne: true },
+        role: { $in: ['student', 'alumni'] },
+        $or: userMatchOr,
+      })
+        .select('name username profilePicture role currentRole company branch year')
+        .limit(5)
+        .lean();
+    }
 
     // 2. Placement Drive search: skip for alumni; all drives for superAdmin; college-scoped for others
     let driveSearchPromise = Promise.resolve([]);

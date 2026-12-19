@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { Mail, ArrowLeft, Sun, Moon, CheckCircle2, AlertCircle } from 'lucide-react';
 import api from '../services/api';
 import { ThemeContext } from '../contexts/ThemeContext';
+import { extractApiError } from '../utils/apiError';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import { Card, CardContent } from '../components/ui/Card';
@@ -23,7 +24,9 @@ const ForgotPassword = () => {
 
     const trimmedEmail = email.trim();
     if (!EMAIL_REGEX.test(trimmedEmail)) {
-      setError('Please enter a valid email address.');
+      const message = 'Please enter a valid email address.';
+      setError(message);
+      toast.error(message, { id: 'auth-forgot-error' });
       return;
     }
 
@@ -33,16 +36,12 @@ const ForgotPassword = () => {
       setSent(true);
       toast.success('If an account matches that email, reset instructions have been sent.');
     } catch (err) {
-      // Prevent account enumeration if backend returns 404 for unknown email
-      if (err.response?.status === 404) {
-        setSent(true);
-        toast.success('If an account matches that email, reset instructions have been sent.');
-      } else {
-        const message =
-          err.response?.data?.message || 'Unable to process your request. Please try again.';
-        setError(message);
-        toast.error(message);
-      }
+      const parsed = extractApiError(
+        err,
+        'Unable to process your request. Please try again.'
+      );
+      setError(parsed.message);
+      toast.error(parsed.message, { id: 'auth-forgot-error' });
     } finally {
       setLoading(false);
     }
@@ -132,7 +131,10 @@ const ForgotPassword = () => {
                     required
                     autoComplete="email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (error) setError('');
+                    }}
                     placeholder="you@college.edu"
                   />
 

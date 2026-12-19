@@ -73,7 +73,9 @@ const RevenueSection = ({
     () => [
       {
         label: 'Free Plan',
-        users: Number(analytics?.users?.planBreakdown?.free ?? 0),
+        users:
+          Number(analytics?.users?.planBreakdown?.free ?? 0) +
+          Number(analytics?.users?.planBreakdown?.none ?? 0),
         price: 0,
         rateLabel: '₹0 / standard access',
         tone: 'slate',

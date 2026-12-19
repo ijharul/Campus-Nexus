@@ -36,6 +36,44 @@ const INITIAL_FORM = {
   endDate: '',
 };
 
+const getTodayLocalISO = () => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const isCampaignExpired = (endDate) => {
+  if (!endDate) return false;
+  if (typeof endDate === 'string') {
+    const trimmed = endDate.trim();
+    const dateOnlyMatch = trimmed.match(
+      /^(\d{4})-(\d{2})-(\d{2})(?:$|T00:00:00(?:\.000)?Z?$)/
+    );
+    if (dateOnlyMatch) {
+      const year = Number(dateOnlyMatch[1]);
+      const month = Number(dateOnlyMatch[2]) - 1;
+      const day = Number(dateOnlyMatch[3]);
+      const localEndOfDay = new Date(year, month, day, 23, 59, 59, 999);
+      if (Number.isNaN(localEndOfDay.getTime())) return false;
+      return Date.now() > localEndOfDay.getTime();
+    }
+  }
+  const parsed = new Date(endDate);
+  if (Number.isNaN(parsed.getTime())) return false;
+  const localEndOfDay = new Date(
+    parsed.getFullYear(),
+    parsed.getMonth(),
+    parsed.getDate(),
+    23,
+    59,
+    59,
+    999
+  );
+  return Date.now() > localEndOfDay.getTime();
+};
+
 const CampaignsSection = ({ onRefresh }) => {
   const [campaigns, setCampaigns] = useState([]);
   const [donations, setDonations] = useState([]);
@@ -146,15 +184,31 @@ const CampaignsSection = ({ onRefresh }) => {
     if (
       form.goalAmount === '' ||
       !Number.isFinite(parsedGoal) ||
-      parsedGoal <= 0
+      parsedGoal < 1
     ) {
-      nextErrors.goalAmount = 'Enter a valid goal amount greater than 0.';
+      nextErrors.goalAmount = 'Enter a valid goal amount of at least ₹1.';
     }
 
     if (form.endDate) {
-      const parsedDate = new Date(form.endDate);
-      if (Number.isNaN(parsedDate.getTime())) {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(form.endDate.trim());
+      if (!match) {
         nextErrors.endDate = 'Please select a valid end date.';
+      } else {
+        const year = Number(match[1]);
+        const month = Number(match[2]) - 1;
+        const day = Number(match[3]);
+        const candidate = new Date(year, month, day);
+        const isRealDate =
+          !Number.isNaN(candidate.getTime()) &&
+          candidate.getFullYear() === year &&
+          candidate.getMonth() === month &&
+          candidate.getDate() === day;
+
+        if (!isRealDate) {
+          nextErrors.endDate = 'Please select a valid end date.';
+        } else if (isCampaignExpired(form.endDate)) {
+          nextErrors.endDate = 'End date must be today or a future date.';
+        }
       }
     }
 
@@ -162,6 +216,7 @@ const CampaignsSection = ({ onRefresh }) => {
   };
 
   const handleToggleForm = () => {
+    if (submitting) return;
     setShowForm((prev) => {
       if (prev) {
         setForm(INITIAL_FORM);
@@ -203,6 +258,8 @@ const CampaignsSection = ({ onRefresh }) => {
     }
   };
 
+  const todayISO = getTodayLocalISO();
+
   return (
     <div className="space-y-6 animate-in fade-in">
       <PageHeader
@@ -213,6 +270,7 @@ const CampaignsSection = ({ onRefresh }) => {
             variant={showForm ? 'secondary' : 'primary'}
             size="sm"
             onClick={handleToggleForm}
+            disabled={submitting}
           >
             {showForm ? (
               <>
@@ -300,6 +358,7 @@ const CampaignsSection = ({ onRefresh }) => {
                 <Input
                   label="End Date (optional)"
                   type="date"
+                  min={todayISO}
                   value={form.endDate}
                   onChange={(event) => updateField('endDate', event.target.value)}
                   error={formErrors.endDate}
@@ -399,6 +458,8 @@ const CampaignsSection = ({ onRefresh }) => {
             const campaignDonations =
               donationsByCampaign.get(String(campaign._id)) || [];
             const isExpanded = expandedId === campaign._id;
+            const isExpired = isCampaignExpired(campaign.endDate);
+            const isCurrentlyActive = Boolean(campaign.isActive) && !isExpired;
 
             return (
               <Card key={campaign._id} className="flex flex-col">
@@ -409,10 +470,10 @@ const CampaignsSection = ({ onRefresh }) => {
                       {campaign.title}
                     </h3>
                     <Badge
-                      tone={campaign.isActive ? 'emerald' : 'slate'}
+                      tone={isCurrentlyActive ? 'emerald' : 'slate'}
                       className="shrink-0"
                     >
-                      {campaign.isActive ? 'Active' : 'Closed'}
+                      {isCurrentlyActive ? 'Active' : 'Ended'}
                     </Badge>
                   </div>
 
@@ -472,7 +533,7 @@ const CampaignsSection = ({ onRefresh }) => {
                       <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
                         <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
                         {campaign.endDate
-                          ? `Ends ${formatDate(campaign.endDate)}`
+                          ? `${isExpired ? 'Ended' : 'Ends'} ${formatDate(campaign.endDate)}`
                           : 'No end date'}
                       </span>
                     </div>

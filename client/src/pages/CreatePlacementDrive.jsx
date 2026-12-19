@@ -23,6 +23,10 @@ import Input from '../components/ui/Input';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
 
+const MAX_COMPANY_NAME_LENGTH = 200;
+const MAX_ROLE_LENGTH = 200;
+const MAX_DESCRIPTION_LENGTH = 5000;
+
 const getLocalTodayISO = () => {
   const now = new Date();
   const year = now.getFullYear();
@@ -76,21 +80,31 @@ const CreatePlacementDrive = () => {
     const nextErrors = {};
     const trimmedCompany = formData.companyName.trim();
     const trimmedRole = formData.role.trim();
+    const trimmedDescription = formData.description.trim();
+    const trimmedDeadline = formData.deadline.trim();
     const rawCGPA = formData.minCGPA.trim();
 
     if (!trimmedCompany) {
       nextErrors.companyName = 'Company name is required.';
+    } else if (trimmedCompany.length > MAX_COMPANY_NAME_LENGTH) {
+      nextErrors.companyName = `Company name cannot exceed ${MAX_COMPANY_NAME_LENGTH} characters.`;
     }
 
     if (!trimmedRole) {
       nextErrors.role = 'Job role is required.';
+    } else if (trimmedRole.length > MAX_ROLE_LENGTH) {
+      nextErrors.role = `Job role cannot exceed ${MAX_ROLE_LENGTH} characters.`;
     }
 
-    if (!formData.deadline) {
+    if (trimmedDescription.length > MAX_DESCRIPTION_LENGTH) {
+      nextErrors.description = `Job description cannot exceed ${MAX_DESCRIPTION_LENGTH} characters.`;
+    }
+
+    if (!trimmedDeadline) {
       nextErrors.deadline = 'Application deadline is required.';
-    } else if (!/^\d{4}-\d{2}-\d{2}$/.test(formData.deadline)) {
+    } else if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmedDeadline)) {
       nextErrors.deadline = 'Please enter a valid deadline date.';
-    } else if (formData.deadline < todayISO) {
+    } else if (trimmedDeadline < todayISO) {
       nextErrors.deadline = 'Deadline must be today or a future date.';
     }
 
@@ -108,12 +122,22 @@ const CreatePlacementDrive = () => {
       parsedMinCGPA,
       trimmedCompany,
       trimmedRole,
+      trimmedDescription,
+      trimmedDeadline,
     };
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const { isValid, nextErrors, parsedMinCGPA, trimmedCompany, trimmedRole } = validate();
+    const {
+      isValid,
+      nextErrors,
+      parsedMinCGPA,
+      trimmedCompany,
+      trimmedRole,
+      trimmedDescription,
+      trimmedDeadline,
+    } = validate();
 
     if (!isValid) {
       setErrors(nextErrors);
@@ -126,8 +150,8 @@ const CreatePlacementDrive = () => {
       const payload = {
         companyName: trimmedCompany,
         role: trimmedRole,
-        description: formData.description.trim(),
-        deadline: formData.deadline,
+        description: trimmedDescription,
+        deadline: trimmedDeadline,
         eligibility: {
           minCGPA: parsedMinCGPA,
           skills: parseUniqueList(formData.skills),
@@ -188,6 +212,7 @@ const CreatePlacementDrive = () => {
                 label="Company Name"
                 icon={Building2}
                 required
+                maxLength={MAX_COMPANY_NAME_LENGTH}
                 placeholder="e.g. Acme Systems"
                 value={formData.companyName}
                 onChange={handleChange}
@@ -200,6 +225,7 @@ const CreatePlacementDrive = () => {
                 label="Job Role"
                 icon={Briefcase}
                 required
+                maxLength={MAX_ROLE_LENGTH}
                 placeholder="e.g. Software Development Engineer"
                 value={formData.role}
                 onChange={handleChange}
@@ -215,11 +241,26 @@ const CreatePlacementDrive = () => {
                 id="drive-description"
                 name="description"
                 rows={4}
+                maxLength={MAX_DESCRIPTION_LENGTH}
+                aria-invalid={errors.description ? 'true' : undefined}
+                aria-describedby={errors.description ? 'drive-description-error' : undefined}
                 value={formData.description}
                 onChange={handleChange}
                 placeholder="Describe responsibilities, selection rounds, compensation package, and location..."
-                className="input-field resize-y"
+                className={`input-field resize-y ${
+                  errors.description
+                    ? 'border-rose-400 dark:border-rose-500 focus:border-rose-500 focus:ring-rose-500/25'
+                    : ''
+                }`}
               />
+              {errors.description && (
+                <p
+                  id="drive-description-error"
+                  className="mt-1.5 text-xs font-medium text-rose-600 dark:text-rose-400"
+                >
+                  {errors.description}
+                </p>
+              )}
             </div>
           </CardContent>
         </Card>

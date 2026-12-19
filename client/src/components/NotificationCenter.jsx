@@ -10,6 +10,8 @@ import {
   MailOpen,
   Clock,
   Trash2,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { SocketContext } from '../contexts/SocketContext';
 import { AuthContext } from '../contexts/AuthContext';
@@ -50,31 +52,83 @@ const TYPE_META = {
   },
 };
 
+const deduplicateById = (list) => {
+  const seen = new Set();
+  const result = [];
+  for (const item of list) {
+    if (!item) continue;
+    if (item._id) {
+      const key = String(item._id);
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    result.push(item);
+  }
+  return result;
+};
+
 const NotificationCenter = () => {
   const [notifications, setNotifications] = useState([]);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
   const [isOpen, setIsOpen] = useState(false);
   const { socket } = useContext(SocketContext);
   const { user } = useContext(AuthContext);
   const dropdownRef = useRef(null);
+  const abortRef = useRef(null);
   const navigate = useNavigate();
 
   const userId = user?._id || null;
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   const fetchNotifications = useCallback(async () => {
-    if (!userId) return;
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+
+    if (!userId) {
+      setNotifications([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    setError(null);
+
     try {
-      const { data } = await api.get('/notifications');
+      const { data } = await api.get('/notifications', {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       const list = Array.isArray(data) ? data : [];
-      setNotifications(list);
-      setUnreadCount(list.filter((item) => !item.isRead).length);
-    } catch {
-      // Fail quietly; user can still navigate normally
+      setNotifications(deduplicateById(list));
+    } catch (err) {
+      if (
+        err?.code === 'ERR_CANCELED' ||
+        err?.name === 'CanceledError' ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+      setError(err.response?.data?.message || 'Unable to load notifications.');
+    } finally {
+      if (abortRef.current === controller) {
+        setLoading(false);
+      }
     }
   }, [userId]);
 
   useEffect(() => {
     fetchNotifications();
+    return () => {
+      if (abortRef.current) {
+        abortRef.current.abort();
+      }
+    };
   }, [fetchNotifications]);
 
   // Subscribe to real-time notification events with exact handler reference cleanup
@@ -84,8 +138,15 @@ const NotificationCenter = () => {
     const eventName = `notification_${userId}`;
     const handleNotification = (newNotification) => {
       if (!newNotification) return;
-      setNotifications((prev) => [newNotification, ...prev]);
-      setUnreadCount((count) => count + 1);
+      setNotifications((prev) => {
+        if (
+          newNotification._id &&
+          prev.some((item) => String(item._id) === String(newNotification._id))
+        ) {
+          return prev;
+        }
+        return [newNotification, ...prev];
+      });
     };
 
     socket.on(eventName, handleNotification);
@@ -119,14 +180,20 @@ const NotificationCenter = () => {
   }, [isOpen]);
 
   const markOneRead = async (id) => {
+    const target = notifications.find((item) => item._id === id);
+    if (!target || target.isRead) return;
+
+    setNotifications((prev) =>
+      prev.map((item) => (item._id === id ? { ...item, isRead: true } : item))
+    );
+
     try {
       await api.put(`/notifications/${id}/read`);
+    } catch (err) {
       setNotifications((prev) =>
-        prev.map((item) => (item._id === id ? { ...item, isRead: true } : item))
+        prev.map((item) => (item._id === id ? { ...item, isRead: false } : item))
       );
-      setUnreadCount((count) => Math.max(0, count - 1));
-    } catch {
-      // Ignore transient read error
+      toast.error(err.response?.data?.message || 'Could not mark notification as read.');
     }
   };
 
@@ -134,7 +201,6 @@ const NotificationCenter = () => {
     try {
       await api.put('/notifications/read');
       setNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })));
-      setUnreadCount(0);
       toast.success('All notifications marked as read');
     } catch {
       toast.error('Could not update notifications');
@@ -146,7 +212,6 @@ const NotificationCenter = () => {
     try {
       await api.delete('/notifications');
       setNotifications([]);
-      setUnreadCount(0);
       toast.success('Notifications cleared');
     } catch {
       toast.error('Could not clear notifications');
@@ -225,7 +290,37 @@ const NotificationCenter = () => {
 
           {/* List */}
           <div className="max-h-96 overflow-y-auto custom-scrollbar divide-y divide-slate-100 dark:divide-slate-800">
-            {notifications.length === 0 ? (
+            {error && notifications.length === 0 ? (
+              <div className="py-10 px-6 text-center" role="alert">
+                <div className="w-11 h-11 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto mb-3">
+                  <AlertCircle className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Unable to load notifications
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  {error}
+                </p>
+                <button
+                  type="button"
+                  onClick={fetchNotifications}
+                  disabled={loading}
+                  className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-950/80 transition-colors disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  Retry
+                </button>
+              </div>
+            ) : loading && notifications.length === 0 ? (
+              <div className="py-10 px-6 text-center">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Loading notifications...
+                </p>
+              </div>
+            ) : notifications.length === 0 ? (
               <div className="py-12 px-6 text-center">
                 <div className="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 flex items-center justify-center mx-auto mb-3">
                   <Bell className="w-5 h-5" aria-hidden="true" />
@@ -238,57 +333,79 @@ const NotificationCenter = () => {
                 </p>
               </div>
             ) : (
-              notifications.map((item) => {
-                const meta = TYPE_META[item.type] || {
-                  icon: Bell,
-                  label: 'Update',
-                  color: 'text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800',
-                };
-                const Icon = meta.icon;
-
-                return (
-                  <button
-                    key={item._id}
-                    type="button"
-                    onClick={() => handleNotificationClick(item)}
-                    className={`w-full text-left px-4 py-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors flex gap-3 ${
-                      !item.isRead ? 'bg-indigo-50/40 dark:bg-indigo-950/25' : ''
-                    }`}
+              <>
+                {error && (
+                  <div
+                    role="alert"
+                    className="px-4 py-2.5 bg-rose-50 dark:bg-rose-950/40 flex items-center justify-between gap-2 text-xs text-rose-700 dark:text-rose-300"
                   >
-                    <div
-                      className={`w-9 h-9 rounded-lg shrink-0 flex items-center justify-center ${meta.color}`}
+                    <span className="truncate">{error}</span>
+                    <button
+                      type="button"
+                      onClick={fetchNotifications}
+                      disabled={loading}
+                      className="inline-flex items-center gap-1 font-semibold hover:underline shrink-0"
                     >
-                      <Icon className="w-4 h-4" aria-hidden="true" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                          {meta.label}
-                        </span>
-                        {!item.isRead && (
-                          <span
-                            className="w-2 h-2 rounded-full bg-indigo-600 dark:bg-indigo-400 shrink-0"
-                            aria-label="Unread"
-                          />
-                        )}
-                      </div>
-                      <p
-                        className={`text-xs mt-0.5 leading-relaxed ${
-                          !item.isRead
-                            ? 'text-slate-900 dark:text-slate-100 font-medium'
-                            : 'text-slate-600 dark:text-slate-400'
-                        }`}
+                      <RefreshCw
+                        className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      Retry
+                    </button>
+                  </div>
+                )}
+                {notifications.map((item) => {
+                  const meta = TYPE_META[item.type] || {
+                    icon: Bell,
+                    label: 'Update',
+                    color: 'text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800',
+                  };
+                  const Icon = meta.icon;
+
+                  return (
+                    <button
+                      key={item._id}
+                      type="button"
+                      onClick={() => handleNotificationClick(item)}
+                      className={`w-full text-left px-4 py-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors flex gap-3 ${
+                        !item.isRead ? 'bg-indigo-50/40 dark:bg-indigo-950/25' : ''
+                      }`}
+                    >
+                      <div
+                        className={`w-9 h-9 rounded-lg shrink-0 flex items-center justify-center ${meta.color}`}
                       >
-                        {item.message}
-                      </p>
-                      <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
-                        <Clock className="w-3 h-3" aria-hidden="true" />
-                        <span>{formatDateTime(item.createdAt)}</span>
+                        <Icon className="w-4 h-4" aria-hidden="true" />
                       </div>
-                    </div>
-                  </button>
-                );
-              })
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            {meta.label}
+                          </span>
+                          {!item.isRead && (
+                            <span
+                              className="w-2 h-2 rounded-full bg-indigo-600 dark:bg-indigo-400 shrink-0"
+                              aria-label="Unread"
+                            />
+                          )}
+                        </div>
+                        <p
+                          className={`text-xs mt-0.5 leading-relaxed ${
+                            !item.isRead
+                              ? 'text-slate-900 dark:text-slate-100 font-medium'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          {item.message}
+                        </p>
+                        <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                          <Clock className="w-3 h-3" aria-hidden="true" />
+                          <span>{formatDateTime(item.createdAt)}</span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </>
             )}
           </div>
         </div>

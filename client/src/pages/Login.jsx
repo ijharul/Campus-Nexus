@@ -1,5 +1,6 @@
-import { useState, useContext } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useState, useContext, useRef, useEffect } from 'react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import {
   Mail,
   Lock,
@@ -9,12 +10,31 @@ import {
   ShieldAlert,
   ArrowRight,
   AlertCircle,
+  WifiOff,
+  Clock,
 } from 'lucide-react';
 import { AuthContext } from '../contexts/AuthContext';
 import { ThemeContext } from '../contexts/ThemeContext';
 import { getRoleHome } from '../components/ProtectedRoute';
+import { extractApiError } from '../utils/apiError';
+import { safeInternalPath } from '../utils/sanitizeUrl';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const AUTH_PATHS = ['/login', '/signup', '/forgot-password', '/reset-password'];
+
+const formatWaitTime = (seconds) => {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) {
+    return null;
+  }
+  if (seconds < 60) {
+    const secs = Math.ceil(seconds);
+    return `${secs} second${secs === 1 ? '' : 's'}`;
+  }
+  const mins = Math.ceil(seconds / 60);
+  return `${mins} minute${mins === 1 ? '' : 's'}`;
+};
 
 const Login = () => {
   const [email, setEmail] = useState('');
@@ -22,19 +42,68 @@ const Login = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [isLocked, setIsLocked] = useState(false);
+  const [errorType, setErrorType] = useState('error');
+  const [retryAfterSeconds, setRetryAfterSeconds] = useState(null);
 
+  const alertRef = useRef(null);
   const { login } = useContext(AuthContext);
   const { isDark, toggleTheme } = useContext(ThemeContext);
   const navigate = useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    if (error && alertRef.current) {
+      alertRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      alertRef.current.focus();
+    }
+  }, [error]);
+
+  const clearErrorState = () => {
+    if (error) setError('');
+    if (isLocked) setIsLocked(false);
+    if (errorType !== 'error') setErrorType('error');
+    if (retryAfterSeconds !== null) setRetryAfterSeconds(null);
+  };
+
+  const resolveRedirectPath = (role) => {
+    const rawFrom = location.state?.from;
+    const fromPathname = typeof rawFrom === 'string' ? rawFrom : rawFrom?.pathname;
+    const safePath = safeInternalPath(fromPathname);
+    const isAuthPath = safePath
+      ? AUTH_PATHS.some((path) => safePath === path || safePath.startsWith(`${path}/`))
+      : false;
+
+    if (safePath && !isAuthPath && safePath !== '/') {
+      const search = typeof rawFrom === 'object' && typeof rawFrom?.search === 'string' ? rawFrom.search : '';
+      const hash = typeof rawFrom === 'object' && typeof rawFrom?.hash === 'string' ? rawFrom.hash : '';
+      const combined = safeInternalPath(`${safePath}${search}${hash}`);
+      if (combined) return combined;
+    }
+
+    return getRoleHome(role);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setIsLocked(false);
+    setErrorType('error');
+    setRetryAfterSeconds(null);
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !password) {
-      setError('Please enter both your email address and password.');
+      const msg = 'Please enter both your email address and password.';
+      setErrorType('error');
+      setError(msg);
+      toast.error(msg, { id: 'auth-login-error' });
+      return;
+    }
+
+    if (!EMAIL_REGEX.test(trimmedEmail)) {
+      const msg = 'Please enter a valid email address.';
+      setErrorType('error');
+      setError(msg);
+      toast.error(msg, { id: 'auth-login-error' });
       return;
     }
 
@@ -42,23 +111,67 @@ const Login = () => {
     try {
       const result = await login(trimmedEmail, password);
       if (result.success) {
-        navigate(getRoleHome(result.user?.role), { replace: true });
+        navigate(resolveRedirectPath(result.user?.role), { replace: true });
       } else {
         const locked = result.status === 423 || Boolean(result.isLocked);
-        setIsLocked(locked);
-        setError(
+        const rateLimited = result.status === 429 || Boolean(result.isRateLimited);
+        const suspended =
+          Boolean(result.isSuspended) ||
+          (result.status === 403 &&
+            (result.errorCode === 'ACCOUNT_SUSPENDED' ||
+              /suspended/i.test(result.message || '')));
+        const networkIssue = Boolean(result.isNetworkError || result.isTimeout);
+
+        const nextType = locked
+          ? 'locked'
+          : suspended
+          ? 'suspended'
+          : rateLimited
+          ? 'rateLimit'
+          : networkIssue
+          ? 'network'
+          : 'error';
+
+        const message =
           result.message ||
-            (locked
-              ? 'Your account is temporarily locked due to too many failed sign-in attempts. Please wait a few minutes and try again, or reset your password.'
-              : 'Sign in failed. Please check your credentials.')
-        );
+          (locked
+            ? 'Your account is temporarily locked due to too many failed sign-in attempts. Please wait a few minutes and try again, or reset your password.'
+            : 'Sign in failed. Please check your credentials.');
+
+        setIsLocked(locked);
+        setErrorType(nextType);
+        setRetryAfterSeconds(result.retryAfterSeconds ?? null);
+        setError(message);
+        toast.error(message, { id: 'auth-login-error' });
       }
-    } catch {
-      setError('Unable to reach the server. Please check your connection and try again.');
+    } catch (err) {
+      const parsed = extractApiError(
+        err,
+        'Unable to reach the server. Please check your connection and try again.'
+      );
+      const nextType = parsed.isLocked
+        ? 'locked'
+        : parsed.isSuspended
+        ? 'suspended'
+        : parsed.isRateLimited
+        ? 'rateLimit'
+        : parsed.isNetworkError || parsed.isTimeout
+        ? 'network'
+        : 'error';
+
+      setIsLocked(parsed.isLocked);
+      setErrorType(nextType);
+      setRetryAfterSeconds(parsed.retryAfterSeconds ?? null);
+      setError(parsed.message);
+      toast.error(parsed.message, { id: 'auth-login-error' });
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  const isAmberAlert =
+    errorType === 'locked' || errorType === 'rateLimit' || errorType === 'network';
+  const waitTimeLabel = formatWaitTime(retryAfterSeconds);
 
   return (
     <div className="relative min-h-screen flex flex-col justify-between overflow-x-hidden bg-[#141311]">
@@ -171,28 +284,65 @@ const Login = () => {
               <form onSubmit={handleSubmit} className="space-y-4" noValidate>
                 {error && (
                   <div
+                    ref={alertRef}
+                    tabIndex={-1}
                     role="alert"
-                    className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs sm:text-sm ${
-                      isLocked
+                    className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs sm:text-sm outline-none ${
+                      isAmberAlert
                         ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-200'
                         : 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300'
                     }`}
                   >
-                    {isLocked ? (
+                    {errorType === 'locked' ? (
                       <ShieldAlert
                         className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400"
+                        aria-hidden="true"
+                      />
+                    ) : errorType === 'rateLimit' ? (
+                      <Clock
+                        className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400"
+                        aria-hidden="true"
+                      />
+                    ) : errorType === 'network' ? (
+                      <WifiOff
+                        className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400"
+                        aria-hidden="true"
+                      />
+                    ) : errorType === 'suspended' ? (
+                      <ShieldAlert
+                        className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400"
                         aria-hidden="true"
                       />
                     ) : (
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                     )}
                     <div className="space-y-0.5 min-w-0">
-                      {isLocked && (
+                      {errorType === 'locked' && (
                         <p className="font-semibold text-amber-900 dark:text-amber-100">
                           Account temporarily locked
                         </p>
                       )}
+                      {errorType === 'rateLimit' && (
+                        <p className="font-semibold text-amber-900 dark:text-amber-100">
+                          Too many sign-in attempts
+                        </p>
+                      )}
+                      {errorType === 'network' && (
+                        <p className="font-semibold text-amber-900 dark:text-amber-100">
+                          Connection issue
+                        </p>
+                      )}
+                      {errorType === 'suspended' && (
+                        <p className="font-semibold text-rose-900 dark:text-rose-100">
+                          Account suspended
+                        </p>
+                      )}
                       <p className="leading-snug">{error}</p>
+                      {isLocked && waitTimeLabel && (
+                        <p className="text-xs font-medium text-amber-900/85 dark:text-amber-200/90">
+                          Try again in approximately {waitTimeLabel}.
+                        </p>
+                      )}
                       {isLocked && (
                         <Link
                           to="/forgot-password"
@@ -216,7 +366,7 @@ const Login = () => {
                   value={email}
                   onChange={(e) => {
                     setEmail(e.target.value);
-                    if (isLocked) setIsLocked(false);
+                    clearErrorState();
                   }}
                   placeholder="you@college.edu"
                 />
@@ -251,7 +401,10 @@ const Login = () => {
                       autoCapitalize="none"
                       autoCorrect="off"
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        clearErrorState();
+                      }}
                       placeholder="Enter your password"
                       className="block w-full rounded-lg border border-slate-300 dark:border-slate-700 py-2 pl-10 pr-3.5 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:border-indigo-500 dark:focus:border-indigo-400 focus:ring-indigo-500/25 dark:focus:ring-indigo-400/25 transition-colors duration-150"
                     />

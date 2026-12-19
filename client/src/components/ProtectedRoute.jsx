@@ -1,25 +1,20 @@
 import { useContext } from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { AuthContext } from '../contexts/AuthContext';
 
-export const getRoleHome = (role) => {
-  switch (role) {
-    case 'student':
-      return '/student/dashboard';
-    case 'alumni':
-      return '/alumni/dashboard';
-    case 'collegeAdmin':
-      return '/admin/college';
-    case 'superAdmin':
-      return '/admin/super';
-    default:
-      return '/login';
-  }
+const ROLE_HOME = {
+  student: '/student/dashboard',
+  alumni: '/alumni/dashboard',
+  collegeAdmin: '/admin/college',
+  superAdmin: '/admin/super',
 };
+
+export const getRoleHome = (role) => ROLE_HOME[role] || '/login';
 
 const ProtectedRoute = ({ children, allowedRoles }) => {
   const { user, loading } = useContext(AuthContext);
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -34,9 +29,9 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 
   // Guest-only routes (e.g., /login, /signup)
   if (allowedRoles === null) {
-    if (user) {
-      const target = getRoleHome(user.role);
-      if (target !== '/login') {
+    if (user && ROLE_HOME[user.role]) {
+      const target = ROLE_HOME[user.role];
+      if (target !== location.pathname) {
         return <Navigate to={target} replace />;
       }
     }
@@ -45,11 +40,22 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 
   // Authenticated routes
   if (!user) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  if (!ROLE_HOME[user.role]) {
+    if (location.pathname !== '/login') {
+      return <Navigate to="/login" replace />;
+    }
+    return children || <Outlet />;
   }
 
   if (allowedRoles && !allowedRoles.includes(user.role)) {
-    return <Navigate to={getRoleHome(user.role)} replace />;
+    const target = getRoleHome(user.role);
+    if (target !== location.pathname) {
+      return <Navigate to={target} replace />;
+    }
+    return <Navigate to="/login" replace />;
   }
 
   return children || <Outlet />;

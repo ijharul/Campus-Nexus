@@ -65,6 +65,7 @@ const userSchema = new mongoose.Schema(
     verificationDetails: {
       college: String,
       graduationYear: Number,
+      adminNote: { type: String, default: '' },
     },
     // Subscription & Plan Targeting (Mandatory for Students)
     planName: {
@@ -90,6 +91,10 @@ const userSchema = new mongoose.Schema(
     tokens: {
       type: Number,
       default: 50,
+    },
+    tokensConsumed: {
+      type: Number,
+      default: 0,
     },
     aiCallsToday: {
       type: Number,

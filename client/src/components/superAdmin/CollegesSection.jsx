@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import api from '../../services/api';
 import { getInitials } from '../../utils/sanitizeUrl';
+import { evaluatePassword } from '../../utils/passwordPolicy';
 import PageHeader from '../ui/PageHeader';
 import {
   Card,
@@ -32,6 +33,7 @@ import Button from '../ui/Button';
 import Input from '../ui/Input';
 import Badge from '../ui/Badge';
 import EmptyState from '../ui/EmptyState';
+import PasswordStrengthMeter from '../ui/PasswordStrengthMeter';
 import ConfirmModal from './ConfirmModal';
 import AdminManagementModal from './AdminManagementModal';
 import InstitutionViewModal from './InstitutionViewModal';
@@ -111,8 +113,12 @@ const CollegesSection = ({ colleges = [], error, onRefresh }) => {
         setFormError('Administrator email is required.');
         return;
       }
-      if (form.adminPassword.length < 8) {
-        setFormError('Temporary password must be at least 8 characters long.');
+      const passwordCheck = evaluatePassword(form.adminPassword);
+      if (!passwordCheck.isValid) {
+        setFormError(
+          passwordCheck.message ||
+            'Password must be 8–128 characters with uppercase, lowercase, number, and symbol.'
+        );
         return;
       }
     }
@@ -197,11 +203,15 @@ const CollegesSection = ({ colleges = [], error, onRefresh }) => {
     });
   }, [safeColleges, search]);
 
-  const passwordTooShort =
+  const adminPasswordEval = useMemo(
+    () => evaluatePassword(form.adminPassword),
+    [form.adminPassword]
+  );
+  const showPasswordError =
     !editingId &&
     form.adminType === 'create' &&
     form.adminPassword.length > 0 &&
-    form.adminPassword.length < 8;
+    !adminPasswordEval.isValid;
 
   return (
     <div className="space-y-6">
@@ -211,7 +221,11 @@ const CollegesSection = ({ colleges = [], error, onRefresh }) => {
         badge={`${safeColleges.length} ${safeColleges.length === 1 ? 'Institution' : 'Institutions'}`}
         actions={
           showForm ? (
-            <Button variant="secondary" onClick={closeForm}>
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() => !busy && closeForm()}
+            >
               <X className="w-4 h-4" aria-hidden="true" />
               Cancel
             </Button>
@@ -353,63 +367,66 @@ const CollegesSection = ({ colleges = [], error, onRefresh }) => {
                   </div>
 
                   {form.adminType === 'create' && (
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
-                      <Input
-                        label="Administrator Name *"
-                        icon={User}
-                        required
-                        disabled={busy}
-                        value={form.adminName}
-                        onChange={(e) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            adminName: e.target.value,
-                          }))
-                        }
-                        placeholder="Full name"
-                      />
-                      <Input
-                        label="Administrator Email *"
-                        icon={Mail}
-                        type="email"
-                        required
-                        disabled={busy}
-                        value={form.adminEmail}
-                        onChange={(e) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            adminEmail: e.target.value,
-                          }))
-                        }
-                        placeholder="admin@institution.edu"
-                      />
-                      <Input
-                        label="Temporary Password *"
-                        icon={Lock}
-                        type="password"
-                        required
-                        minLength={8}
-                        maxLength={128}
-                        autoComplete="new-password"
-                        spellCheck={false}
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        disabled={busy}
-                        value={form.adminPassword}
-                        onChange={(e) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            adminPassword: e.target.value,
-                          }))
-                        }
-                        placeholder="At least 8 characters"
-                        hint="Minimum 8 characters"
-                        error={
-                          passwordTooShort
-                            ? 'Password must be at least 8 characters.'
-                            : undefined
-                        }
-                      />
+                    <div className="space-y-4 pt-1">
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <Input
+                          label="Administrator Name *"
+                          icon={User}
+                          required
+                          disabled={busy}
+                          value={form.adminName}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              adminName: e.target.value,
+                            }))
+                          }
+                          placeholder="Full name"
+                        />
+                        <Input
+                          label="Administrator Email *"
+                          icon={Mail}
+                          type="email"
+                          required
+                          disabled={busy}
+                          value={form.adminEmail}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              adminEmail: e.target.value,
+                            }))
+                          }
+                          placeholder="admin@institution.edu"
+                        />
+                        <Input
+                          label="Temporary Password *"
+                          icon={Lock}
+                          type="password"
+                          required
+                          minLength={8}
+                          maxLength={128}
+                          autoComplete="new-password"
+                          spellCheck={false}
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          disabled={busy}
+                          value={form.adminPassword}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              adminPassword: e.target.value,
+                            }))
+                          }
+                          placeholder="Create a strong password"
+                          hint="8–128 chars: upper, lower, number & symbol"
+                          error={
+                            showPasswordError
+                              ? adminPasswordEval.message
+                              : undefined
+                          }
+                        />
+                      </div>
+                      <PasswordStrengthMeter password={form.adminPassword} />
                     </div>
                   )}
                 </div>

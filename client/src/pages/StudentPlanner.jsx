@@ -92,8 +92,8 @@ const PlannerSkeleton = () => (
   </div>
 );
 
-function GoalCard({ goal, busyId, todayKey, onUpdateStatus, onRequestDelete }) {
-  const isBusy = busyId === goal._id;
+function GoalCard({ goal, busyAction, todayKey, onUpdateStatus, onRequestDelete }) {
+  const isBusy = Boolean(busyAction);
   const targetKey = getGoalDateKey(goal.targetDate);
   const isOverdue = Boolean(
     goal.status !== 'completed' && targetKey && todayKey && targetKey < todayKey
@@ -161,13 +161,13 @@ function GoalCard({ goal, busyId, todayKey, onUpdateStatus, onRequestDelete }) {
           <Button
             variant="secondary"
             size="sm"
-            loading={isBusy}
+            loading={busyAction === 'in-progress'}
             disabled={isBusy}
             onClick={() => onUpdateStatus(goal._id, 'in-progress')}
             aria-label={`Move "${goal.title}" to In Progress`}
             className="flex-1 min-h-[36px]"
           >
-            {!isBusy && <Play className="w-3.5 h-3.5" aria-hidden="true" />}
+            {busyAction !== 'in-progress' && <Play className="w-3.5 h-3.5" aria-hidden="true" />}
             Start
           </Button>
         )}
@@ -177,24 +177,27 @@ function GoalCard({ goal, busyId, todayKey, onUpdateStatus, onRequestDelete }) {
             <Button
               variant="secondary"
               size="sm"
+              loading={busyAction === 'todo'}
               disabled={isBusy}
               onClick={() => onUpdateStatus(goal._id, 'pending')}
               aria-label={`Move "${goal.title}" back to To Do`}
               className="min-h-[36px]"
             >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              {busyAction !== 'todo' && <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />}
               To Do
             </Button>
             <Button
               variant="primary"
               size="sm"
-              loading={isBusy}
+              loading={busyAction === 'done'}
               disabled={isBusy}
               onClick={() => onUpdateStatus(goal._id, 'completed')}
               aria-label={`Mark "${goal.title}" as Completed`}
               className="flex-1 min-h-[36px]"
             >
-              {!isBusy && <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />}
+              {busyAction !== 'done' && (
+                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
               Complete
             </Button>
           </>
@@ -204,13 +207,15 @@ function GoalCard({ goal, busyId, todayKey, onUpdateStatus, onRequestDelete }) {
           <Button
             variant="secondary"
             size="sm"
-            loading={isBusy}
+            loading={busyAction === 'in-progress'}
             disabled={isBusy}
             onClick={() => onUpdateStatus(goal._id, 'in-progress')}
             aria-label={`Reopen "${goal.title}" to In Progress`}
             className="flex-1 min-h-[36px]"
           >
-            {!isBusy && <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />}
+            {busyAction !== 'in-progress' && (
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
             Reopen
           </Button>
         )}
@@ -218,12 +223,13 @@ function GoalCard({ goal, busyId, todayKey, onUpdateStatus, onRequestDelete }) {
         <Button
           variant="ghost"
           size="sm"
+          loading={busyAction === 'delete'}
           disabled={isBusy}
           onClick={() => onRequestDelete(goal)}
           aria-label={`Delete goal "${goal.title}"`}
           className="min-h-[36px] px-2.5 text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
         >
-          <Trash2 className="w-4 h-4" aria-hidden="true" />
+          {busyAction !== 'delete' && <Trash2 className="w-4 h-4" aria-hidden="true" />}
         </Button>
       </div>
     </article>
@@ -238,7 +244,8 @@ export default function StudentPlanner() {
   const [reloadKey, setReloadKey] = useState(0);
 
   const [showForm, setShowForm] = useState(false);
-  const [busyId, setBusyId] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [busyActions, setBusyActions] = useState({});
   const [goalToDelete, setGoalToDelete] = useState(null);
   const [formError, setFormError] = useState('');
 
@@ -287,17 +294,21 @@ export default function StudentPlanner() {
     };
   }, [user?.role, reloadKey]);
 
+  const isDeletingSelected = Boolean(
+    goalToDelete?._id && busyActions[goalToDelete._id] === 'delete'
+  );
+
   // Close delete modal on Escape
   useEffect(() => {
     if (!goalToDelete) return;
     const onKeyDown = (event) => {
-      if (event.key === 'Escape' && busyId !== goalToDelete._id) {
+      if (event.key === 'Escape' && !isDeletingSelected) {
         setGoalToDelete(null);
       }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [goalToDelete, busyId]);
+  }, [goalToDelete, isDeletingSelected]);
 
   const todayKey = getLocalDateKey(new Date());
 
@@ -327,7 +338,7 @@ export default function StudentPlanner() {
     }
 
     setFormError('');
-    setBusyId('create');
+    setCreating(true);
     try {
       const { data } = await api.post('/goals', {
         title,
@@ -345,14 +356,17 @@ export default function StudentPlanner() {
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Failed to save goal.');
     } finally {
-      setBusyId(null);
+      setCreating(false);
     }
   };
 
   const updateGoalStatus = async (id, status) => {
-    setBusyId(id);
+    if (busyActions[id]) return;
+    const actionKey =
+      status === 'pending' ? 'todo' : status === 'completed' ? 'done' : status;
+    setBusyActions((prev) => ({ ...prev, [id]: actionKey }));
     try {
-      const { data } = await api.put(`/goals/${id}`, { status });
+      const { data } = await api.put(`/goals/${encodeURIComponent(id)}`, { status });
       setGoals((prev) =>
         prev.map((goal) => (goal._id === id ? { ...goal, ...(data || {}), status } : goal))
       );
@@ -366,23 +380,32 @@ export default function StudentPlanner() {
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Unable to update goal status.');
     } finally {
-      setBusyId(null);
+      setBusyActions((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     }
   };
 
   const confirmDeleteGoal = async () => {
     if (!goalToDelete?._id) return;
     const id = goalToDelete._id;
-    setBusyId(id);
+    if (busyActions[id]) return;
+    setBusyActions((prev) => ({ ...prev, [id]: 'delete' }));
     try {
-      await api.delete(`/goals/${id}`);
+      await api.delete(`/goals/${encodeURIComponent(id)}`);
       setGoals((prev) => prev.filter((goal) => goal._id !== id));
       setGoalToDelete(null);
       toast.success('Goal deleted.');
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Failed to delete goal.');
     } finally {
-      setBusyId(null);
+      setBusyActions((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     }
   };
 
@@ -601,7 +624,7 @@ export default function StudentPlanner() {
                 >
                   Cancel
                 </Button>
-                <Button type="submit" loading={busyId === 'create'}>
+                <Button type="submit" loading={creating}>
                   Save Goal
                 </Button>
               </div>
@@ -648,7 +671,7 @@ export default function StudentPlanner() {
                     <GoalCard
                       key={goal._id}
                       goal={goal}
-                      busyId={busyId}
+                      busyAction={busyActions[goal._id] || null}
                       todayKey={todayKey}
                       onUpdateStatus={updateGoalStatus}
                       onRequestDelete={setGoalToDelete}
@@ -669,7 +692,7 @@ export default function StudentPlanner() {
           aria-modal="true"
           aria-labelledby="delete-goal-title"
           onClick={() => {
-            if (busyId !== goalToDelete._id) setGoalToDelete(null);
+            if (!isDeletingSelected) setGoalToDelete(null);
           }}
         >
           <Card
@@ -681,7 +704,7 @@ export default function StudentPlanner() {
               <button
                 type="button"
                 onClick={() => setGoalToDelete(null)}
-                disabled={busyId === goalToDelete._id}
+                disabled={isDeletingSelected}
                 aria-label="Close confirmation dialog"
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
@@ -700,7 +723,7 @@ export default function StudentPlanner() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled={busyId === goalToDelete._id}
+                  disabled={isDeletingSelected}
                   onClick={() => setGoalToDelete(null)}
                 >
                   Cancel
@@ -708,7 +731,7 @@ export default function StudentPlanner() {
                 <Button
                   variant="danger"
                   size="sm"
-                  loading={busyId === goalToDelete._id}
+                  loading={isDeletingSelected}
                   onClick={confirmDeleteGoal}
                 >
                   Delete Goal

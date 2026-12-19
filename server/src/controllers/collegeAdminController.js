@@ -5,6 +5,7 @@ import Donation from '../models/Donation.js';
 import Report from '../models/Report.js';
 import Campaign from '../models/Campaign.js';
 import Notice from '../models/Notice.js';
+import { disconnectUserSockets } from '../services/socketService.js';
 import { createNotify, createBulkNotify } from '../utils/notification.js';
 import { isSafeHttpUrl } from '../utils/security.js';
 
@@ -42,6 +43,7 @@ export const getCollegeStats = async (req, res, next) => {
       });
     }
 
+    const now = new Date();
     const [
       students,
       alumni,
@@ -64,7 +66,15 @@ export const getCollegeStats = async (req, res, next) => {
         { $group: { _id: null, total: { $sum: '$amount' } } },
       ]),
       Report.countDocuments({ collegeId, status: 'pending' }),
-      Campaign.countDocuments({ collegeId, isActive: true }),
+      Campaign.countDocuments({
+        collegeId,
+        isActive: true,
+        $or: [
+          { endDate: null },
+          { endDate: { $exists: false } },
+          { endDate: { $gt: now } },
+        ],
+      }),
     ]);
 
     res.json({
@@ -214,7 +224,7 @@ export const updateReportStatus = async (req, res, next) => {
     // If requested to block the user as part of resolution, strictly validate role & college match first
     if (blockUser && report.status === 'resolved') {
       const targetUser = await User.findById(report.targetId).select(
-        '_id role collegeId isBlocked'
+        '_id role collegeId isBlocked isOnline'
       );
       if (
         !targetUser ||
@@ -228,7 +238,16 @@ export const updateReportStatus = async (req, res, next) => {
         );
       }
       targetUser.isBlocked = true;
+      targetUser.isOnline = false;
       await targetUser.save();
+      try {
+        await disconnectUserSockets(targetUser._id);
+      } catch (socketErr) {
+        console.error(
+          'Failed to disconnect blocked user sockets:',
+          socketErr.message
+        );
+      }
     }
 
     await report.save();
@@ -247,9 +266,15 @@ export const getCampaigns = async (req, res, next) => {
     if (!req.user.collegeId) return res.json([]);
 
     const query = { collegeId: req.user.collegeId };
-    // Non-admins (alumni/students) may only view active campaigns
-    if (req.user.role !== 'collegeAdmin') {
+    // Non-admins (alumni/students) may only view active, non-expired campaigns
+    if (!['collegeAdmin', 'superAdmin'].includes(req.user.role)) {
+      const now = new Date();
       query.isActive = true;
+      query.$or = [
+        { endDate: null },
+        { endDate: { $exists: false } },
+        { endDate: { $gt: now } },
+      ];
     }
 
     const campaigns = await Campaign.find(query)
@@ -280,17 +305,36 @@ export const createCampaign = async (req, res, next) => {
     }
 
     const parsedGoal = Number(goalAmount);
-    if (!Number.isFinite(parsedGoal) || parsedGoal <= 0) {
+    if (!Number.isFinite(parsedGoal) || parsedGoal < 1) {
       res.status(400);
-      throw new Error('Campaign goalAmount must be a positive number.');
+      throw new Error('Goal amount must be at least 1.');
     }
 
     let parsedEndDate;
     if (endDate !== undefined && endDate !== null && endDate !== '') {
-      parsedEndDate = new Date(endDate);
+      if (
+        typeof endDate !== 'string' &&
+        typeof endDate !== 'number' &&
+        !(endDate instanceof Date)
+      ) {
+        res.status(400);
+        throw new Error('Invalid campaign endDate.');
+      }
+      if (
+        typeof endDate === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(endDate.trim())
+      ) {
+        parsedEndDate = new Date(`${endDate.trim()}T23:59:59.999Z`);
+      } else {
+        parsedEndDate = new Date(endDate);
+      }
       if (Number.isNaN(parsedEndDate.getTime())) {
         res.status(400);
         throw new Error('Invalid campaign endDate.');
+      }
+      if (parsedEndDate <= new Date()) {
+        res.status(400);
+        throw new Error('Campaign endDate must be in the future.');
       }
     }
 
@@ -523,7 +567,7 @@ export const getPendingVerifications = async (req, res, next) => {
       verificationStatus: 'pending',
     })
       .select(
-        'name email role branch year company currentRole verificationDetails createdAt'
+        'name email role branch year batch company currentRole verificationDetails createdAt'
       )
       .lean();
 
@@ -572,30 +616,57 @@ export const handleVerification = async (req, res, next) => {
       throw new Error('Only student and alumni accounts can be verified.');
     }
 
-    const previousStatus = user.verificationStatus;
-    user.verificationStatus = status;
-    user.isApproved = status === 'verified';
-
-    // Prevent infinite score farming: award +25 & badge ONLY on transition into 'verified'
-    if (status === 'verified' && previousStatus !== 'verified') {
-      const badgeType =
-        user.role === 'alumni' ? 'Verified Alumni' : 'Verified Student';
-      if (!user.badges.includes(badgeType)) {
-        user.badges.push(badgeType);
-      }
-      user.contributionScore = (user.contributionScore || 0) + 25;
-    }
-
-    await user.save();
-
     const cleanNote =
       typeof adminNote === 'string' ? adminNote.trim().slice(0, 500) : '';
+
+    const statusUpdate = {
+      verificationStatus: status,
+      isApproved: status === 'verified',
+    };
+
     if (cleanNote) {
-      await User.updateOne(
-        { _id: user._id },
-        { $set: { 'verificationDetails.adminNote': cleanNote } },
-        { strict: false }
+      const existingDetails = user.verificationDetails?.toObject
+        ? user.verificationDetails.toObject()
+        : user.verificationDetails && typeof user.verificationDetails === 'object'
+          ? user.verificationDetails
+          : {};
+      statusUpdate.verificationDetails = {
+        ...existingDetails,
+        adminNote: cleanNote,
+      };
+    }
+
+    // Prevent score farming (verified -> rejected -> verified) & concurrent double-awarding:
+    // gate +25 & badge atomically on the user not already holding the verification badge.
+    let updatedUser = null;
+    if (status === 'verified') {
+      const badgeType =
+        user.role === 'alumni' ? 'Verified Alumni' : 'Verified Student';
+      const currentBadges = Array.isArray(user.badges) ? user.badges : [];
+      if (!currentBadges.includes(badgeType)) {
+        updatedUser = await User.findOneAndUpdate(
+          { _id: user._id, badges: { $ne: badgeType } },
+          {
+            $set: statusUpdate,
+            $addToSet: { badges: badgeType },
+            $inc: { contributionScore: 25 },
+          },
+          { new: true }
+        );
+      }
+    }
+
+    if (!updatedUser) {
+      updatedUser = await User.findByIdAndUpdate(
+        user._id,
+        { $set: statusUpdate },
+        { new: true }
       );
+    }
+
+    if (!updatedUser) {
+      res.status(404);
+      throw new Error('User not found.');
     }
 
     await createNotify({
@@ -610,7 +681,10 @@ export const handleVerification = async (req, res, next) => {
       message: `User moved to ${status} state successfully.`,
       userId,
       status,
-      isApproved: user.isApproved,
+      isApproved: updatedUser.isApproved,
+      verificationStatus: updatedUser.verificationStatus,
+      badges: updatedUser.badges,
+      contributionScore: updatedUser.contributionScore,
     });
   } catch (error) {
     next(error);

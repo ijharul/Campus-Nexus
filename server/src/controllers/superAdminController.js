@@ -3,7 +3,7 @@ import CollegeRequest from '../models/CollegeRequest.js';
 import College from '../models/College.js';
 import User from '../models/User.js';
 import { sendApprovalNotification } from '../utils/emailService.js';
-import { createNotify } from '../utils/notification.js';
+import { createNotify, createBulkNotify } from '../utils/notification.js';
 import { escapeRegex } from '../utils/security.js';
 
 /**
@@ -54,9 +54,9 @@ export const approveCollegeRequest = async (req, res, next) => {
       throw new Error(`Request is already ${existing.status}`);
     }
 
+    const trimmedName = (request.collegeName || '').trim();
     let college;
     try {
-      const trimmedName = (request.collegeName || '').trim();
       const duplicate = await College.findOne({
         name: new RegExp(`^${escapeRegex(trimmedName)}$`, 'i'),
       })
@@ -90,35 +90,96 @@ export const approveCollegeRequest = async (req, res, next) => {
       throw createErr;
     }
 
-    // 2. Safely update and notify requester if the account still exists
+    // 2. Safely link and notify requester ONLY if still an unassigned student/alumni
     const requesterDoc = request.requester;
     const requesterId = requesterDoc?._id || null;
 
     if (requesterId) {
-      await User.findByIdAndUpdate(requesterId, {
-        $set: {
-          collegeId: college._id,
-          pendingCollege: '',
+      const linkedRequester = await User.findOneAndUpdate(
+        {
+          _id: requesterId,
+          role: { $in: ['student', 'alumni'] },
+          collegeId: null,
         },
-      });
+        {
+          $set: {
+            collegeId: college._id,
+            pendingCollege: '',
+          },
+        },
+        { new: true }
+      )
+        .select('_id email')
+        .lean();
 
-      if (requesterDoc.email) {
-        // Non-blocking email dispatch
-        sendApprovalNotification({
-          userEmail: requesterDoc.email,
-          collegeName: request.collegeName,
-        }).catch((err) => {
-          console.error('Approval notification email failed:', err.message);
+      if (linkedRequester) {
+        if (linkedRequester.email) {
+          // Non-blocking email dispatch
+          sendApprovalNotification({
+            userEmail: linkedRequester.email,
+            collegeName: request.collegeName,
+          }).catch((err) => {
+            console.error('Approval notification email failed:', err.message);
+          });
+        }
+
+        await createNotify({
+          recipient: linkedRequester._id,
+          sender: req.user._id,
+          type: 'request_accepted',
+          message: `Congratulations! ${request.collegeName} has been onboarded and you are now a member.`,
+          link: '/profile',
         });
       }
+    }
 
-      await createNotify({
-        recipient: requesterId,
-        sender: req.user._id,
-        type: 'request_accepted',
-        message: `Congratulations! ${request.collegeName} has been onboarded and you are now a member.`,
-        link: '/profile',
-      });
+    // 3. Link any other unassigned students/alumni whose pendingCollege matches this college
+    if (trimmedName) {
+      const pendingCollegeRegex = new RegExp(
+        `^\\s*${escapeRegex(trimmedName)}\\s*$`,
+        'i'
+      );
+      const secondaryFilter = {
+        role: { $in: ['student', 'alumni'] },
+        collegeId: null,
+        pendingCollege: pendingCollegeRegex,
+        ...(requesterId ? { _id: { $ne: requesterId } } : {}),
+      };
+
+      const secondaryUsers = await User.find(secondaryFilter)
+        .select('_id')
+        .lean();
+
+      if (secondaryUsers.length > 0) {
+        await User.updateMany(
+          {
+            _id: { $in: secondaryUsers.map((u) => u._id) },
+            role: { $in: ['student', 'alumni'] },
+            collegeId: null,
+          },
+          {
+            $set: {
+              collegeId: college._id,
+              pendingCollege: '',
+            },
+          }
+        );
+
+        await createBulkNotify(
+          secondaryUsers.map((u) => ({
+            recipient: u._id,
+            sender: req.user._id,
+            type: 'request_accepted',
+            message: `Congratulations! ${trimmedName} has been onboarded and you are now a member.`,
+            link: '/profile',
+          }))
+        ).catch((err) => {
+          console.error(
+            'Secondary onboarding notifications failed:',
+            err.message
+          );
+        });
+      }
     }
 
     res.json({ message: 'College approved and created successfully', college });

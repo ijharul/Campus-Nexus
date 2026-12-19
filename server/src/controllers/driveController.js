@@ -87,6 +87,10 @@ const parseDateInput = (value) => {
   ) {
     return null;
   }
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+    const parsed = new Date(`${value.trim()}T23:59:59.999Z`);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 };
@@ -480,15 +484,42 @@ export const applyToDrive = async (req, res, next) => {
       throw new Error('Application deadline has passed');
     }
 
+    const minCGPA = drive.eligibility?.minCGPA || 0;
+    if (minCGPA > 0) {
+      if (
+        typeof req.user.cgpa !== 'number' ||
+        !Number.isFinite(req.user.cgpa)
+      ) {
+        res.status(400);
+        throw new Error(
+          `Please update your CGPA in your profile. A minimum CGPA of ${minCGPA} is required for this drive.`
+        );
+      }
+      if (req.user.cgpa < minCGPA) {
+        res.status(400);
+        throw new Error(
+          `Minimum CGPA of ${minCGPA} is required for this drive`
+        );
+      }
+    }
+
+    const allowedBranches = Array.isArray(drive.eligibility?.branches)
+      ? drive.eligibility.branches
+          .filter((b) => typeof b === 'string' && b.trim())
+          .map((b) => b.trim().toLowerCase())
+      : [];
     if (
-      (drive.eligibility?.minCGPA || 0) > 0 &&
-      req.user.cgpa != null &&
-      req.user.cgpa < drive.eligibility.minCGPA
+      allowedBranches.length > 0 &&
+      typeof req.user.branch === 'string' &&
+      req.user.branch.trim()
     ) {
-      res.status(400);
-      throw new Error(
-        `Minimum CGPA of ${drive.eligibility.minCGPA} is required for this drive`
-      );
+      const studentBranch = req.user.branch.trim().toLowerCase();
+      if (!allowedBranches.includes(studentBranch)) {
+        res.status(400);
+        throw new Error(
+          `This drive is open only to eligible branches: ${drive.eligibility.branches.join(', ')}.`
+        );
+      }
     }
 
     const updatedDrive = await PlacementDrive.findOneAndUpdate(
@@ -607,7 +638,7 @@ export const updateStudentStatus = async (req, res, next) => {
       sender: req.user._id,
       type: 'drive_update',
       message: `Your status for ${drive.companyName} drive has been updated to ${status}.`,
-      link: '/student/drives',
+      link: '/opportunity-hub',
     });
 
     res.json({ message: `Status updated to ${status}` });

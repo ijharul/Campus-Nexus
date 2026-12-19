@@ -38,34 +38,38 @@ export const createNotify = async (data) => {
 };
 
 /**
- * @desc    Bulk-insert notifications in a single MongoDB round-trip and emit a single
- *          room-level Socket.io broadcast (avoiding 2N sequential DB queries).
+ * @desc    Bulk-insert notifications in a single MongoDB round-trip and emit each
+ *          persisted notification directly to its recipient's personal Socket.io room.
  * @param   {Array<Object>} notifications - Array of Notification payloads
- * @param   {string} [roomId] - Optional Socket.io room ID (e.g. `${collegeId}_general`)
- * @param   {Object} [socketPayload] - Optional payload emitted to `roomId`
+ * @param   {string|null} [roomId=null] - Deprecated room parameter kept for caller compatibility
+ * @param   {Object|null} [socketPayload=null] - Optional metadata (e.g. populated `sender`) merged onto each emitted doc
  */
-export const createBulkNotify = async (notifications, roomId, socketPayload) => {
+export const createBulkNotify = async (
+  notifications,
+  roomId = null,
+  socketPayload = null
+) => {
   if (!Array.isArray(notifications) || notifications.length === 0) {
     return [];
   }
+
+  void roomId;
 
   try {
     const inserted = await Notification.insertMany(notifications, { ordered: false });
 
     const io = safeGetIO();
     if (io) {
-      if (roomId) {
-        const broadcastPayload =
-          socketPayload ||
-          (inserted[0] ? inserted[0].toObject() : notifications[0]);
-        io.to(roomId.toString()).emit('notification', broadcastPayload);
-      } else {
-        for (const doc of inserted) {
-          if (doc?.recipient) {
-            const recipientId = doc.recipient.toString();
-            io.to(recipientId).emit(`notification_${recipientId}`, doc);
-          }
-        }
+      const senderSummary = socketPayload?.sender || null;
+      for (const doc of inserted) {
+        if (!doc?.recipient) continue;
+        const recipientId = doc.recipient.toString();
+        const baseDoc =
+          typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
+        const payload = senderSummary
+          ? { ...baseDoc, sender: senderSummary }
+          : baseDoc;
+        io.to(recipientId).emit(`notification_${recipientId}`, payload);
       }
     }
 

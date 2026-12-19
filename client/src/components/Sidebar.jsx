@@ -210,8 +210,8 @@ const Sidebar = ({ isOpen, setIsOpen }) => {
     <aside
       aria-label="Primary navigation"
       aria-hidden={isHiddenOffscreen || undefined}
-      className={`fixed inset-y-0 left-0 z-40 w-64 shrink-0 flex flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transform transition-transform duration-200 ease-out lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
-        isOpen ? 'translate-x-0' : '-translate-x-full'
+      className={`fixed inset-y-0 left-0 z-40 w-64 shrink-0 flex flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transform transition-transform duration-200 ease-out lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 lg:visible ${
+        isOpen ? 'translate-x-0 visible' : '-translate-x-full invisible'
       }`}
     >
       {/* Brand Header */}
@@ -269,6 +269,7 @@ const Sidebar = ({ isOpen, setIsOpen }) => {
       <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
         <NavLink
           to="/profile"
+          end
           onClick={closeSidebar}
           className={({ isActive }) =>
             `flex items-center gap-3 p-2 rounded-lg transition-colors border ${

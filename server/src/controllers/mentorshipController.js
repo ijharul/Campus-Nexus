@@ -3,6 +3,7 @@ import Mentorship from "../models/Mentorship.js";
 import User from "../models/User.js";
 import ActivityLog from "../models/ActivityLog.js";
 import { createNotify } from "../utils/notification.js";
+import { escapeRegex } from "../utils/security.js";
 
 const MAX_MENTORSHIP_MESSAGE_LENGTH = 1000;
 const PERMITTED_STATUSES = ["accepted", "rejected", "completed"];
@@ -125,7 +126,7 @@ export const getStudentRequests = async (req, res, next) => {
 export const getMentorRequests = async (req, res, next) => {
   try {
     const requests = await Mentorship.find({ mentor: req.user._id })
-      .populate("student", "name profilePicture bio batch skills")
+      .populate("student", "name profilePicture bio batch branch year skills")
       .sort({ createdAt: -1 })
       .limit(100)
       .lean();
@@ -160,7 +161,11 @@ export const getRecommendedMentors = async (req, res, next) => {
       req.user._id,
     ];
 
-    const studentSkills = Array.isArray(req.user.skills) ? req.user.skills : [];
+    const studentSkills = Array.isArray(req.user.skills)
+      ? req.user.skills
+          .filter((s) => typeof s === "string" && s.trim().length > 0)
+          .map((s) => s.trim())
+      : [];
 
     if (studentSkills.length === 0) {
       const mentors = await User.find({
@@ -178,12 +183,16 @@ export const getRecommendedMentors = async (req, res, next) => {
       return res.json(mentors);
     }
 
-    // Find alumni with matching skills
+    const skillRegexes = studentSkills.map(
+      (s) => new RegExp(`^${escapeRegex(s)}$`, "i"),
+    );
+
+    // Find alumni with matching skills (case-insensitive)
     const mentors = await User.find({
       collegeId: req.user.collegeId,
       role: "alumni",
       isBlocked: { $ne: true },
-      skills: { $in: studentSkills },
+      skills: { $in: skillRegexes },
       _id: { $nin: excludedIds },
     })
       .limit(8)

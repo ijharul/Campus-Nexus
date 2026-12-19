@@ -71,24 +71,61 @@ const RoleRedirect = () => {
 
 const ThemedToaster = () => {
   const { isDark } = useContext(ThemeContext);
+  const baseStyle = isDark
+    ? {
+        background: '#1D1B18',
+        color: '#FAF8F5',
+        border: '1px solid #2A2622',
+        fontSize: '14px',
+        boxShadow: '0 10px 30px -10px rgba(0, 0, 0, 0.55)',
+      }
+    : {
+        background: '#FFFFFF',
+        color: '#1D1B18',
+        border: '1px solid #E6E0D6',
+        fontSize: '14px',
+        boxShadow: '0 10px 30px -10px rgba(20, 19, 17, 0.18)',
+      };
+
   return (
     <Toaster
       position="top-right"
+      containerStyle={{ zIndex: 9999 }}
       toastOptions={{
-        duration: 4000,
-        style: isDark
-          ? {
-              background: '#1D1B18',
-              color: '#FAF8F5',
-              border: '1px solid #2A2622',
-              fontSize: '14px',
-            }
-          : {
-              background: '#FFFFFF',
-              color: '#1D1B18',
-              border: '1px solid #E6E0D6',
-              fontSize: '14px',
-            },
+        duration: 4500,
+        style: baseStyle,
+        error: {
+          duration: 6000,
+          style: isDark
+            ? {
+                ...baseStyle,
+                background: '#261417',
+                color: '#FFE4E6',
+                border: '1px solid #BE123C',
+              }
+            : {
+                ...baseStyle,
+                background: '#FFF1F2',
+                color: '#881337',
+                border: '1px solid #FB7185',
+              },
+        },
+        success: {
+          duration: 4000,
+          style: isDark
+            ? {
+                ...baseStyle,
+                background: '#10241D',
+                color: '#D1FAE5',
+                border: '1px solid #047857',
+              }
+            : {
+                ...baseStyle,
+                background: '#ECFDF5',
+                color: '#065F46',
+                border: '1px solid #34D399',
+              },
+        },
       }}
     />
   );
@@ -133,6 +170,7 @@ function App() {
                     <Route element={<ProtectedRoute allowedRoles={STUDENT_ONLY} />}>
                       <Route path="/student/dashboard" element={<StudentDashboard />} />
                       <Route path="/student/planner" element={<StudentPlanner />} />
+                      <Route path="/student/drives" element={<Navigate to="/opportunity-hub" replace />} />
                       <Route path="/opportunity-hub" element={<OpportunityHub />} />
                       <Route path="/ai" element={<CareerAssistant />} />
                       <Route path="/pricing" element={<Pricing />} />

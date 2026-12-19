@@ -26,31 +26,22 @@ import { formatDate, getInitials, safeHref } from '../utils/sanitizeUrl';
 const isCanceledError = (error) =>
   error?.code === 'ERR_CANCELED' || error?.name === 'CanceledError';
 
-const getDeadlineEndOfDay = (deadline) => {
+const parseDeadline = (deadline) => {
   if (!deadline) return null;
   if (typeof deadline === 'string') {
-    const match = deadline.match(/^(\d{4})-(\d{2})-(\d{2})(?:T00:00:00(?:\.000)?Z)?$/);
-    if (match) {
-      return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 23, 59, 59, 999);
+    const trimmed = deadline.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const parsedDateOnly = new Date(`${trimmed}T23:59:59.999Z`);
+      return Number.isNaN(parsedDateOnly.getTime()) ? null : parsedDateOnly;
     }
   }
   const parsed = new Date(deadline);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return new Date(
-    parsed.getFullYear(),
-    parsed.getMonth(),
-    parsed.getDate(),
-    23,
-    59,
-    59,
-    999
-  );
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
 };
 
 const isDriveActive = (deadline) => {
-  const endOfDay = getDeadlineEndOfDay(deadline);
-  if (!endOfDay) return false;
-  return endOfDay >= new Date();
+  const parsed = parseDeadline(deadline);
+  return Boolean(parsed && parsed.getTime() > Date.now());
 };
 
 const escapeCsvCell = (value) => {
